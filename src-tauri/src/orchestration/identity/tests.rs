@@ -238,6 +238,7 @@ fn route_record_excludes_credentials() {
         cache_strategy: CacheStrategy::Off,
         reason: RouteReason::Capability,
         route_lineage: vec![],
+        abilities: None,
     };
     let rec = RouteRecord::from_route(&ctx, &route, 0);
     let json = serde_json::to_string(&rec).unwrap();

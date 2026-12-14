@@ -62,7 +62,7 @@ impl ConfigAdapter for OpenCode {
             options.insert("baseURL".into(), serde_json::Value::String(sdk_base_url(&ctx)));
             options.insert("apiKey".into(), serde_json::Value::String(ctx.api_key.clone()));
             block.insert("options".into(), serde_json::Value::Object(options));
-            block.insert("models".into(), models_map(&ctx.models, &ctx.model_abilities));
+            block.insert("models".into(), models_map(&ctx.models, &ctx.model_abilities, ctx.provider_kind));
 
             providers.insert(key, serde_json::Value::Object(block));
         }
@@ -144,6 +144,10 @@ impl ConfigAdapter for OpenCode {
                 for (k, v) in crate::model_abilities::to_model_entry_fields(a) {
                     entry.insert(k, v);
                 }
+                // Always the openai-compatible gateway wire.
+                if let Some(options) = thinking_options(ProviderKind::Openai, a) {
+                    entry.insert("options".into(), options);
+                }
             }
             None => {
                 entry.insert(
@@ -215,6 +219,39 @@ fn npm_for(kind: ProviderKind) -> String {
     }
 }
 
+/// Per-model `options` carrying the chosen thinking level (the AI SDK's
+/// provider options): the anthropic package takes
+/// `thinking: {type, budgetTokens}`, every other package takes
+/// `reasoningEffort`. `None` when no level was chosen or the level is `off`
+/// on a non-anthropic wire (nothing to send).
+fn thinking_options(
+    kind: ProviderKind,
+    abilities: &crate::model_abilities::ModelAbilities,
+) -> Option<serde_json::Value> {
+    let level = abilities.thinking_level.as_deref()?;
+    let options = abilities.reasoning_options.as_deref().unwrap_or(&[]);
+    let level = crate::model_abilities::clamp_level(level, options);
+    if kind == ProviderKind::Anthropic {
+        let budget = crate::model_abilities::level_budget(&level).unwrap_or(0);
+        return Some(if level == "off" {
+            serde_json::json!({ "thinking": { "type": "disabled" } })
+        } else {
+            serde_json::json!({ "thinking": { "type": "enabled", "budgetTokens": budget } })
+        });
+    }
+    if level == "off" {
+        return None;
+    }
+    // Same collapse the gateway uses: the wire accepts minimal…high.
+    let effort = match level.as_str() {
+        "minimal" => "minimal",
+        "low" => "low",
+        "xhigh" | "max" => "high",
+        _ => "medium",
+    };
+    Some(serde_json::json!({ "reasoningEffort": effort }))
+}
+
 /// opencode's `@ai-sdk/anthropic` posts to `${baseURL}/messages` (its own
 /// default base is `https://api.anthropic.com/v1`), so an Anthropic-protocol
 /// base must end at the version root. Shared normalization strips any full
@@ -236,6 +273,7 @@ fn sdk_base_url(ctx: &SwitchContext) -> String {
 fn models_map(
     m: &ModelsConfig,
     abilities: &std::collections::HashMap<String, crate::model_abilities::ModelAbilities>,
+    kind: ProviderKind,
 ) -> serde_json::Value {
     let mut map = serde_json::Map::new();
     let build_entry = |id: &str| -> serde_json::Value {
@@ -247,6 +285,9 @@ fn models_map(
         if let Some(a) = abilities.get(id) {
             for (k, v) in crate::model_abilities::to_model_entry_fields(a) {
                 entry.insert(k, v);
+            }
+            if let Some(options) = thinking_options(kind, a) {
+                entry.insert("options".into(), options);
             }
         }
         serde_json::Value::Object(entry)

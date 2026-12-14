@@ -244,9 +244,20 @@ async fn forward_one(
                     crate::orchestration::cache::DEFAULT_MAX_BREAKPOINTS,
                 )
             }
-            _ => rewritten,
+            _ => rewritten.clone(),
         },
     };
+    // Thinking translation runs on the body about to be dialed: the converters
+    // drop the inbound `thinking` parameter, so it is re-emitted in the target
+    // wire's shape, clamped to the model's advertised levels, with a per-model
+    // override winning when one is set.
+    let upstream_body = super::thinking::apply(
+        &rewritten,
+        upstream_body,
+        route.protocol,
+        route.abilities.as_ref(),
+        bridging,
+    );
     // Diagnostics header: lets the upstream (and the mock) echo back exactly
     // how this request was routed — which endpoint/model, why, and which
     // subagent role. Seen by the user in the reply text (mock echoes it).

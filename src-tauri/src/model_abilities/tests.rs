@@ -10,6 +10,8 @@ fn ab(reasoning: bool, tool_call: bool, attachment: bool) -> ModelAbilities {
         modalities: None,
         api: None,
         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     }
 }
 
@@ -187,6 +189,8 @@ fn to_model_entry_fields_emits_only_present_keys() {
         modalities: None,
         api: None,
         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     };
     let f2 = to_model_entry_fields(&a2);
     let keys2: Vec<&str> = f2.iter().map(|(k, _)| k.as_str()).collect();
@@ -203,6 +207,8 @@ fn at(context: u64) -> ModelAbilities {
         modalities: None,
         api: None,
         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     }
 }
 
@@ -222,6 +228,8 @@ fn claude_code_model_id_passes_through_when_limit_absent() {
         modalities: None,
    api: None,
    cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     };
     assert_eq!(claude_code_model_id("glm-5.2", Some(&a)), "glm-5.2");
 }
@@ -275,6 +283,8 @@ fn full(
         modalities: None,
         api: None,
         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     }
 }
 
@@ -290,6 +300,8 @@ fn merge_field_overrides_wins_only_on_set_fields() {
         modalities: None,
    api: None,
    cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     };
     let merged = merge_field_overrides(def, ov);
     assert_eq!(merged.reasoning, Some(false));
@@ -311,6 +323,8 @@ fn merge_field_overrides_fills_gaps_when_default_is_empty() {
         modalities: None,
    api: None,
    cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     };
     let ov = full(true, true, true, false, 100_000, 4_000);
     let merged = merge_field_overrides(def, ov);
@@ -338,6 +352,8 @@ fn merge_into_unions_keys_and_resolves_collisions() {
             modalities: None,
        api: None,
        cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     },
     );
     // New model id the cache doesn't know about.
@@ -422,6 +438,8 @@ fn corrections_layer_wins_over_models_dev_for_minimax_m3() {
             modalities: None,
             api: None,
             cost: None,
+            reasoning_options: None,
+            thinking_level: None,
         },
     );
     let corrections = subset_for(&load_corrections(), &["MiniMax-M3".into()]);
@@ -449,6 +467,8 @@ fn user_overrides_defeat_corrections_layer() {
             modalities: None,
             api: None,
             cost: None,
+            reasoning_options: None,
+            thinking_level: None,
         },
     );
     let corrections = subset_for(&load_corrections(), &["MiniMax-M3".into()]);
@@ -465,6 +485,8 @@ fn user_overrides_defeat_corrections_layer() {
             modalities: None,
             api: None,
             cost: None,
+            reasoning_options: None,
+            thinking_level: None,
         },
     );
     let merged = merge_into(with_corrections, user);
@@ -507,6 +529,8 @@ fn to_model_entry_fields_emits_modalities_in_schema_shape() {
         }),
         api: None,
         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     };
     let fields = to_model_entry_fields(&a);
     let modalities_field = fields
@@ -634,4 +658,112 @@ fn merge_keeps_override_cost_over_default() {
     let c = merged.cost.unwrap();
     assert_eq!(c.input, Some(9.0), "override price wins");
     assert_eq!(c.output, Some(2.0));
+}
+
+#[test]
+fn parse_entry_reads_reasoning_options() {
+    let a = parse_entry(&serde_json::json!({
+        "reasoning": true,
+        "reasoning_options": [
+            { "type": "toggle" },
+            { "type": "effort", "values": ["low", "medium", "high"] }
+        ]
+    }))
+    .unwrap();
+    let opts = a.reasoning_options.expect("options parsed");
+    assert_eq!(opts.len(), 2);
+    assert_eq!(opts[0], ReasoningOption::Toggle);
+    assert_eq!(
+        opts[1],
+        ReasoningOption::Effort { values: vec!["low".into(), "medium".into(), "high".into()] }
+    );
+    assert!(a.thinking_level.is_none(), "the catalog never supplies a chosen level");
+
+    // Budget bounds survive; an empty list stays `Some([])` (reasons, no
+    // controls) rather than collapsing to None.
+    let a = parse_entry(&serde_json::json!({
+        "reasoning_options": [{ "type": "budget_tokens", "min": 1024, "max": 32000 }]
+    }))
+    .unwrap();
+    assert_eq!(
+        a.reasoning_options.unwrap()[0],
+        ReasoningOption::BudgetTokens { min: Some(1_024), max: Some(32_000) }
+    );
+    let a = parse_entry(&serde_json::json!({ "reasoning": true, "reasoning_options": [] })).unwrap();
+    assert_eq!(a.reasoning_options, Some(vec![]));
+}
+
+#[test]
+fn level_ladder_and_clamp() {
+    // Monotonic budget table.
+    let mut prev = 0;
+    for level in THINKING_LEVELS {
+        let b = level_budget(level).unwrap();
+        assert!(b >= prev, "{level} budget must not shrink the ladder");
+        prev = b;
+    }
+    assert_eq!(level_budget("off"), Some(0));
+    assert_eq!(normalize_level(" none "), "off");
+
+    // Budgets map back onto the deepest affordable level.
+    assert_eq!(level_for_budget(0), "off");
+    assert_eq!(level_for_budget(1_024), "minimal");
+    assert_eq!(level_for_budget(10_000), "medium");
+
+    // Advertised effort values win; an unadvertised request clamps down.
+    let opts = vec![ReasoningOption::Effort {
+        values: vec!["low".into(), "medium".into(), "high".into()],
+    }];
+    assert_eq!(advertised_levels(&opts), vec!["low", "medium", "high"]);
+    assert_eq!(clamp_level("xhigh", &opts), "high");
+    assert_eq!(clamp_level("minimal", &opts), "low", "below the floor → shallowest");
+    assert_eq!(clamp_level("medium", &opts), "medium");
+
+    // Budget-only models accept the whole canonical ladder.
+    let budget_only = vec![ReasoningOption::BudgetTokens { min: None, max: None }];
+    assert_eq!(advertised_levels(&budget_only).len(), THINKING_LEVELS.len());
+    assert_eq!(budget_bounds(&budget_only), Some((None, None)));
+
+    // No options: nothing to clamp against.
+    assert_eq!(clamp_level("xhigh", &[]), "xhigh");
+}
+
+#[test]
+fn reasoning_options_never_count_as_conflicts() {
+    // Two sources describing different effort vocabularies must still merge
+    // (conflict → abilities_for returns None would wipe limits/api too).
+    let mut index = std::collections::HashMap::new();
+    let mut a = parse_entry(&serde_json::json!({
+        "reasoning": true,
+        "reasoning_options": [{ "type": "effort", "values": ["low"] }],
+        "limit": { "context": 1000, "output": 100 }
+    }))
+    .unwrap();
+    a.limit = Some(ModelLimit { context: 1000, output: 100, input: None });
+    index.insert("vendor/x".to_string(), a);
+    let b = parse_entry(&serde_json::json!({
+        "reasoning": true,
+        "reasoning_options": [{ "type": "effort", "values": ["high"] }]
+    }))
+    .unwrap();
+    index.insert("other/x".to_string(), b);
+    let merged = abilities_for(&index, "x").expect("options must not conflict");
+    assert_eq!(merged.limit.as_ref().map(|l| l.context), Some(1000));
+    assert!(merged.reasoning_options.is_some());
+}
+
+#[test]
+fn override_thinking_level_merges_field_wise() {
+    let base = parse_entry(&serde_json::json!({
+        "reasoning": true,
+        "reasoning_options": [{ "type": "effort", "values": ["low", "high"] }]
+    }))
+    .unwrap();
+    let over = ModelAbilities {
+        thinking_level: Some("high".into()),
+        ..Default::default()
+    };
+    let merged = merge_field_overrides(base, over);
+    assert_eq!(merged.thinking_level.as_deref(), Some("high"));
+    assert!(merged.reasoning_options.is_some(), "override keeps advertised options");
 }

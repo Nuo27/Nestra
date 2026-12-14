@@ -17,6 +17,8 @@ fn abilities_with(context: u64) -> ModelAbilities {
         modalities: None,
         api: None,
         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     }
 }
 
@@ -72,6 +74,8 @@ fn unknown_capability_does_not_filter() {
         modalities: None,
         api: None,
         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     };
     assert!(satisfies(
         &CapabilityReq {

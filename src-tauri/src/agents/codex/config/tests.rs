@@ -40,6 +40,30 @@ fn apply_to_fixture(c: &SwitchContext) -> toml_edit::DocumentMut {
 }
 
 #[test]
+fn chosen_thinking_level_becomes_model_reasoning_effort() {
+    let mut c = ctx();
+    c.model_abilities.insert(
+        "glm-5.3".into(),
+        crate::model_abilities::ModelAbilities {
+            thinking_level: Some("xhigh".into()),
+            ..Default::default()
+        },
+    );
+    let doc = apply_to_fixture(&c);
+    assert_eq!(
+        doc["model_reasoning_effort"].as_str(),
+        Some("high"),
+        "deep levels collapse onto Codex's vocabulary"
+    );
+
+    // No level → the file's own value is left alone.
+    assert_eq!(
+        apply_to_fixture(&ctx())["model_reasoning_effort"].as_str(),
+        Some("medium")
+    );
+}
+
+#[test]
 fn apply_writes_provider_and_selection_keys() {
     // No auth.json in the tempdir → no ChatGPT login → pure-API shape.
     let (dir, _dir_g) = tmp();

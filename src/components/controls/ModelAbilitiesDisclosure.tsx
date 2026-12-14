@@ -4,11 +4,20 @@ import {
   resolveField,
   resolveLimit,
   resolveModalities,
+  resolveThinkingLevel,
+  thinkingLevelsFor,
 } from "../../lib/modelAbilities";
 import { Disclosure } from "./Disclosure";
 import { Button } from "./Button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../ui/select";
 
 function ModelAbilitiesDisclosure({
   modelId,
@@ -80,6 +89,15 @@ function ModelAbilitiesDisclosure({
     </span>
   ) : null;
 
+  // Chosen thinking level — visible in the collapsed header so a set level
+  // is never a surprise behind the disclosure.
+  const level = resolveThinkingLevel(defaultAbility, overrideAbility).effective;
+  const levelLabel = level ? (
+    <span className="ml-1 shrink-0 bg-border px-1 py-px font-mono text-2xs text-muted">
+      {level}
+    </span>
+  ) : null;
+
   return (
     <Disclosure
       className="border border-border"
@@ -87,6 +105,7 @@ function ModelAbilitiesDisclosure({
         <>
           <span className="min-w-0 flex-1 truncate font-mono text-xs">{modelId}</span>
           {apiLabel}
+          {levelLabel}
               <span className={`ml-1 shrink-0 text-2xs ${hasOverride ? "text-warning" : "text-subtle"}`}>
             {sourceLabel}
           </span>
@@ -202,8 +221,76 @@ function ModelAbilitiesDisclosure({
           )}
         </div>
         <ModalityRow defaultAbility={defaultAbility} overrideAbility={overrideAbility} />
+        <ThinkingRow
+          defaultAbility={defaultAbility}
+          overrideAbility={overrideAbility}
+          onChange={onChange}
+        />
       </div>
     </Disclosure>
+  );
+}
+
+/**
+ * Thinking-depth picker. The model's advertised levels are the options; the
+ * chosen level is authoritative — the gateway (Routed) and the writers
+ * (Direct) apply it even when the agent asks for something else. A model
+ * that exposes no depth control (toggle-only / nothing advertised) hides the
+ * row instead of showing a one-option select.
+ */
+function ThinkingRow({
+  defaultAbility,
+  overrideAbility,
+  onChange,
+}: {
+  defaultAbility?: ModelAbilities;
+  overrideAbility?: ModelAbilities;
+  onChange: (next: ModelAbilities | undefined) => void;
+}) {
+  const { t } = useTranslation();
+  const levels = thinkingLevelsFor(defaultAbility);
+  if (levels.length <= 1) return null;
+  const row = resolveThinkingLevel(defaultAbility, overrideAbility);
+  const setLevel = (level: string | undefined) => {
+    const next: ModelAbilities = { ...(overrideAbility ?? {}) };
+    if (level === undefined) delete next.thinking_level;
+    else next.thinking_level = level;
+    onChange(Object.keys(next).length === 0 ? undefined : next);
+  };
+  // Radix needs a non-empty sentinel for "inherit the default".
+  const NO_OVERRIDE = "__default";
+  // An effective level outside the advertised set (e.g. a stale override)
+  // still needs a row — otherwise the select renders blank.
+  const items =
+    row.effective === undefined || levels.includes(row.effective as never)
+      ? levels
+      : ([row.effective, ...levels] as string[]);
+  return (
+    <div>
+      <div className="text-xs font-medium">{t("providerEdit.thinking")}</div>
+      <div className="prose text-2xs text-subtle">{t("providerEdit.thinkingHint")}</div>
+      <div className="mt-2 flex items-center gap-2">
+        <Select
+          value={row.effective ?? NO_OVERRIDE}
+          onValueChange={(v) => setLevel(v === NO_OVERRIDE ? undefined : v)}
+        >
+          <SelectTrigger size="sm" className="w-44">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_OVERRIDE}>{t("providerEdit.thinkingDefault")}</SelectItem>
+            {items.map((l) => (
+              <SelectItem key={l} value={l}>{l}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {row.overridden && (
+          <Button size="sm" variant="ghost" onClick={() => setLevel(undefined)}>
+            {t("common.reset")}
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 

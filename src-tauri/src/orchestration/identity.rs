@@ -635,6 +635,10 @@ pub struct ResolvedRoute {
     /// migration can record lineage; the persisted form lives in the
     /// `route_request` / `route_migration` tables.
     pub route_lineage: Vec<Uuid>,
+    /// Merged catalog abilities for `(endpoint_id, model)` — drives the
+    /// gateway's per-attempt thinking translation (and therefore re-derives on
+    /// failover, since each attempt resolves its own route).
+    pub abilities: Option<crate::model_abilities::ModelAbilities>,
 }
 
 /// Credential-free projection of a [`ResolvedRoute`] + its observed outcome.

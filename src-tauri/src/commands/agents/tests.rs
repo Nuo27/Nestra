@@ -105,6 +105,8 @@ fn build_switch_context_merges_cache_with_persisted_override() {
             modalities: None,
             api: None,
             cost: None,
+            reasoning_options: None,
+            thinking_level: None,
         },
     );
     saved.insert(
@@ -118,6 +120,8 @@ fn build_switch_context_merges_cache_with_persisted_override() {
             modalities: None,
             api: None,
             cost: None,
+            reasoning_options: None,
+            thinking_level: None,
         },
     );
     db::set_endpoint_model_abilities(

@@ -97,6 +97,7 @@ impl ConfigAdapter for Codex {
             pure_api,
         ));
         set_root_keys(&mut doc, &provider_key, &default_model, context_window);
+        set_reasoning_effort(&mut doc, ctx.model_abilities.get(&default_model));
         write(config_path, &doc)?;
         if pure_api {
             write_auth_key(&auth, &ctx.api_key)?;
@@ -201,6 +202,7 @@ impl ConfigAdapter for Codex {
             pure_api,
         ));
         set_root_keys(&mut doc, &provider_key, &alias.model_alias.id, context_window);
+        set_reasoning_effort(&mut doc, alias.model_alias.abilities.as_ref());
         write(config_path, &doc)?;
         if pure_api {
             write_auth_key(&auth, &alias.sentinel_key)?;
@@ -277,6 +279,34 @@ fn set_root_keys(doc: &mut DocumentMut, provider: &str, model: &str, context_win
             root.remove("model_context_window");
         }
     }
+}
+
+/// Root `model_reasoning_effort` from the default model's chosen level. Codex
+/// accepts `minimal|low|medium|high`; deeper canonical levels collapse onto
+/// `high`. No chosen level leaves whatever the file already had (the key is
+/// the user's own unless Nestra was given a level to apply).
+fn set_reasoning_effort(
+    doc: &mut DocumentMut,
+    abilities: Option<&crate::model_abilities::ModelAbilities>,
+) {
+    let Some(level) = abilities.and_then(|a| a.thinking_level.as_deref()) else {
+        return;
+    };
+    let level = crate::model_abilities::clamp_level(
+        level,
+        abilities
+            .and_then(|a| a.reasoning_options.as_deref())
+            .unwrap_or(&[]),
+    );
+    let effort = match level.as_str() {
+        "minimal" => "minimal",
+        "low" => "low",
+        "medium" => "medium",
+        "high" | "xhigh" | "max" => "high",
+        _ => return, // `off` — leave Codex's own default alone.
+    };
+    doc.as_table_mut()
+        .insert("model_reasoning_effort", toml_edit::value(effort));
 }
 
 fn read_doc(path: &Path) -> AppResult<DocumentMut> {

@@ -137,12 +137,19 @@ async fn forward_one(
     let rewritten = rewrite_model(&body, &route.model);
     let bridging = route.protocol != ProviderKind::Responses;
     let upstream_body = match route.protocol {
-        ProviderKind::Responses => rewritten,
+        ProviderKind::Responses => rewritten.clone(),
         // Pivot through chat: Responses→Chat, and on to Anthropic when the
         // row speaks Messages.
         ProviderKind::Anthropic => super::convert::chat_to_anthropic(&super::convert_responses::responses_to_chat_request(&rewritten)),
         _ => super::convert_responses::responses_to_chat_request(&rewritten),
     };
+    let upstream_body = super::thinking::apply(
+        &rewritten,
+        upstream_body,
+        route.protocol,
+        route.abilities.as_ref(),
+        bridging,
+    );
     let upstream_kind = route.protocol;
     // Relay + observe with the same first-event probe the anthropic/chat
     // paths use: an in-band stream error fails the attempt (retry/migrate)

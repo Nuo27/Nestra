@@ -85,6 +85,8 @@ fn apply_uses_abilities_limits_when_known() {
             cost: None,
             limit: Some(ModelLimit { context: 1_000_000, output: 128_000, input: None }),
             modalities: None,
+            reasoning_options: None,
+            thinking_level: None,
         },
     );
     c.model_abilities = m;
@@ -202,6 +204,8 @@ fn gateway_write_carries_alias_abilities_as_limits() {
                 modalities: None,
                 api: None,
                 cost: None,
+                reasoning_options: None,
+                thinking_level: None,
             }),
         },
         tier_aliases: None,
@@ -339,6 +343,8 @@ fn store_model_rule_carries_the_advertised_context_window() {
             cost: None,
             limit: Some(ModelLimit { context: 1_000_000, output: 128_000, input: None }),
             modalities: None,
+            reasoning_options: None,
+            thinking_level: None,
         },
     );
     c.model_abilities = m;

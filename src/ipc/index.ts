@@ -45,7 +45,25 @@ export interface ModelAbilities {
    * the Direct-mode filters.
    */
   api?: string;
+  /**
+   * Thinking-depth controls the model advertises (models.dev's
+   * `reasoning_options`). `undefined` = unknown; `[]` = reasons without
+   * controls.
+   */
+  reasoning_options?: ReasoningOption[];
+  /**
+   * The level Nestra applies for this model (`off | minimal | low | medium |
+   * high | xhigh | max`). Only ever set by an override; it wins over whatever
+   * level the agent itself asks for.
+   */
+  thinking_level?: string;
 }
+
+/** One thinking-depth control, mirroring `model_abilities::ReasoningOption`. */
+export type ReasoningOption =
+  | { type: "toggle" }
+  | { type: "effort"; values: string[] }
+  | { type: "budget_tokens"; min?: number; max?: number };
 
 export * from "./session";
 export * from "./handoff";

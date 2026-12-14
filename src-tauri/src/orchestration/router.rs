@@ -355,6 +355,7 @@ pub fn resolve(ctx: &TaskContext, inputs: &RouterInputs<'_>) -> AppResult<Resolv
         cache_strategy: CacheStrategy::Off,
         reason: RouteReason::NoEligible,
         route_lineage: Vec::new(),
+        abilities: None,
     })
 }
 
@@ -388,11 +389,7 @@ pub fn steady_state(
     if route.endpoint_id.is_empty() || route.model.is_empty() {
         return None; // fail-closed
     }
-    let abilities = store::list_model_catalog(inputs.conn, &route.endpoint_id)
-        .ok()?
-        .into_iter()
-        .find(|r| r.model_id == route.model)
-        .and_then(|r| serde_json::from_str(&r.abilities_json).ok());
+    let abilities = route.abilities.clone();
     Some(SteadyStateRoute {
         endpoint_id: route.endpoint_id,
         model_id: route.model,
@@ -586,7 +583,11 @@ fn build_route(
     // for anthropic-class models (they
     // empirically accept the chat wire too) and only switch to Responses
     // for responses-class models.
-    let wire = wire_for_model(ctx, inputs.conn, endpoint_id, model, protocol)?;
+    //
+    // The same abilities row also carries the model's thinking controls, which
+    // the protocol handlers read per attempt (failover re-derives them).
+    let abilities = catalog_abilities(inputs.conn, endpoint_id, model)?;
+    let wire = wire_for_model(ctx, abilities.as_ref(), protocol);
 
     // Cache strategy is wire-aware: only Anthropic-wire requests with the
     // policy's `inject_cache_control` set get explicit caching — everything
@@ -609,6 +610,7 @@ fn build_route(
         cache_strategy,
         reason,
         route_lineage: Vec::new(),
+        abilities,
     })
 }
 
@@ -643,13 +645,11 @@ fn parse_kind(s: &str) -> ProviderKind {
 ///   - `None` → the row protocol.
 fn wire_for_model(
     ctx: &TaskContext,
-    conn: &rusqlite::Connection,
-    endpoint_id: &str,
-    model: &str,
+    abilities: Option<&crate::model_abilities::ModelAbilities>,
     row: ProviderKind,
-) -> AppResult<ProviderKind> {
-    let api = catalog_api(conn, endpoint_id, model)?;
-    Ok(match (ctx.protocol_hint, api.as_deref()) {
+) -> ProviderKind {
+    let api = abilities.and_then(|a| a.api.as_deref());
+    match (ctx.protocol_hint, api) {
         (_, Some("response-api")) => ProviderKind::Responses,
         (_, Some("openai-comp")) => ProviderKind::Openai,
         (Some(ProviderKind::Anthropic), Some("anthropic")) => ProviderKind::Anthropic,
@@ -665,25 +665,21 @@ fn wire_for_model(
         (Some(ProviderKind::Custom), _) => row,
         (Some(ProviderKind::Responses), _) => row,
         (None, _) => row,
-    })
+    }
 }
 
-/// The model's `api` dialect from the catalog's abilities_json. `None` when
-/// the model is not cataloged (e.g. the "nestra" alias) or has no `api`.
-fn catalog_api(
+/// Merged abilities for `(endpoint, model)` from the catalog, or `None` when
+/// the model has no catalog row (e.g. the `nestra` alias) — callers degrade to
+/// placeholders / no translation.
+fn catalog_abilities(
     conn: &rusqlite::Connection,
     endpoint_id: &str,
     model: &str,
-) -> AppResult<Option<String>> {
-    let Some(row) = store::list_model_catalog(conn, endpoint_id)?
+) -> AppResult<Option<crate::model_abilities::ModelAbilities>> {
+    Ok(store::list_model_catalog(conn, endpoint_id)?
         .into_iter()
         .find(|r| r.model_id == model)
-    else {
-        return Ok(None);
-    };
-    let abilities: crate::model_abilities::ModelAbilities =
-        serde_json::from_str(&row.abilities_json).unwrap_or_default();
-    Ok(abilities.api)
+        .map(|r| serde_json::from_str(&r.abilities_json).unwrap_or_default()))
 }
 
 #[cfg(test)]

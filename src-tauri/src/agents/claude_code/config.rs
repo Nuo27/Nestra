@@ -26,6 +26,7 @@ const RESERVED: &[&str] = &[
     "ANTHROPIC_DEFAULT_HAIKU_MODEL",
     "ANTHROPIC_DEFAULT_SONNET_MODEL",
     "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "MAX_THINKING_TOKENS",
 ];
 
 impl ConfigAdapter for ClaudeCode {
@@ -116,6 +117,12 @@ impl ConfigAdapter for ClaudeCode {
             "ANTHROPIC_DEFAULT_OPUS_MODEL".into(),
             serde_json::Value::String(with_1m(&opus)),
         );
+        // Claude Code's only third-party-safe thinking knob is a token budget
+        // (`MAX_THINKING_TOKENS` → `thinking.budget_tokens`); `output_config`
+        // effort is Anthropic-API-only and 400s on z.ai/GLM-style wires. Tier
+        // slots can't carry separate levels (one env var), so Routed mode
+        // enforces per-model levels at the gateway instead.
+        write_thinking_budget(env, ctx.model_abilities.get(&default_model));
 
         let reserved: HashSet<&str> = RESERVED.iter().copied().collect();
         for (k, v) in &ctx.advanced_env {
@@ -194,6 +201,9 @@ impl ConfigAdapter for ClaudeCode {
             "ANTHROPIC_DEFAULT_OPUS_MODEL".into(),
             serde_json::Value::String(opus),
         );
+        // The alias carries the steady-state model's abilities, so the same
+        // budget rule as Direct mode applies (None = user never chose a level).
+        write_thinking_budget(env, alias.model_alias.abilities.as_ref());
 
         let bytes = serde_json::to_vec_pretty(&root)?;
         atomic_write(config_path, &bytes)?;
@@ -237,6 +247,27 @@ fn anthropic_default(m: &ModelsConfig) -> String {
     match m {
         ModelsConfig::Anthropic { default, .. } => default.clone(),
         ModelsConfig::Openai { default, .. } => default.clone(),
+    }
+}
+
+/// Write (or clear) `MAX_THINKING_TOKENS` from the model's chosen thinking
+/// level. Nestra owns the key (it is in [`RESERVED`]), so an unset level
+/// REMOVES it rather than leaving a stale budget from a previous model.
+fn write_thinking_budget(
+    env: &mut serde_json::Map<String, serde_json::Value>,
+    abilities: Option<&crate::model_abilities::ModelAbilities>,
+) {
+    match abilities.and_then(|a| a.thinking_level.as_deref()) {
+        Some(level) => {
+            let budget = crate::model_abilities::level_budget(level).unwrap_or(0);
+            env.insert(
+                "MAX_THINKING_TOKENS".into(),
+                serde_json::Value::String(budget.to_string()),
+            );
+        }
+        None => {
+            env.remove("MAX_THINKING_TOKENS");
+        }
     }
 }
 

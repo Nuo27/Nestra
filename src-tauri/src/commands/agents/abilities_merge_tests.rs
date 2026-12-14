@@ -12,6 +12,8 @@ fn ab(reasoning: bool, tool_call: bool, attachment: bool, limit: Option<ModelLim
         modalities: None,
         api: None,
         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     }
 }
 

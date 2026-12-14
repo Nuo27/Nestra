@@ -188,7 +188,7 @@ fn write_models(config_path: &Path, set: &ProviderSet) -> AppResult<()> {
             serde_json::Value::String(api_for(ctx.provider_kind)),
         );
         // Models nest inside the provider block (Pi's native layout).
-        provider.insert("models".into(), models_array(&ctx.models));
+        provider.insert("models".into(), models_array(&ctx.models, &ctx.model_abilities));
         providers.insert(pid, serde_json::Value::Object(provider));
     }
 
@@ -205,6 +205,15 @@ fn write_settings(settings_path: &Path, set: &ProviderSet) -> AppResult<()> {
         "defaultModel".into(),
         serde_json::Value::String(set.default_model.clone()),
     );
+    for ctx in &set.entries {
+        let pid = format!("nestra-{}", ctx.provider_id);
+        let models: Vec<(String, Option<&crate::model_abilities::ModelAbilities>)> = ctx
+            .model_abilities
+            .iter()
+            .map(|(id, a)| (id.clone(), Some(a)))
+            .collect();
+        write_thinking_settings(&mut root, &pid, &models);
+    }
     let bytes = serde_json::to_vec_pretty(&root)?;
     if let Some(parent) = settings_path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -253,7 +262,10 @@ fn remove_from_auth(auth_path: &Path, key: &str) -> AppResult<()> {
 
 /// Build the `models` array nested inside one provider entry (Pi's native
 /// layout). The id is the bare model identifier passed to the upstream API.
-fn models_array(m: &ModelsConfig) -> serde_json::Value {
+fn models_array(
+    m: &ModelsConfig,
+    abilities: &std::collections::HashMap<String, crate::model_abilities::ModelAbilities>,
+) -> serde_json::Value {
     let ids: Vec<String> = match m {
         ModelsConfig::Anthropic { default, haiku, sonnet, opus, .. } => {
             // Default first, then non-empty tiers that differ from it —
@@ -276,9 +288,39 @@ fn models_array(m: &ModelsConfig) -> serde_json::Value {
     };
     let arr: Vec<serde_json::Value> = ids
         .into_iter()
-        .map(|id| serde_json::json!({ "id": id, "name": id }))
+        .map(|id| {
+            let mut model = serde_json::Map::new();
+            model.insert("id".into(), serde_json::Value::String(id.clone()));
+            model.insert("name".into(), serde_json::Value::String(id.clone()));
+            if let Some(a) = abilities.get(&id) {
+                for (k, v) in crate::model_abilities::to_model_entry_fields(a) {
+                    model.insert(k, v);
+                }
+                if let Some(map) = thinking_level_map(a) {
+                    model.insert("thinkingLevelMap".into(), map);
+                }
+            }
+            serde_json::Value::Object(model)
+        })
         .collect();
     serde_json::Value::Array(arr)
+}
+
+/// `thinkingLevelMap`: which levels the model offers, mapped to the value pi
+/// sends upstream (identity — the gateway/upstream speaks the same words).
+/// Levels the model does not advertise are hidden by omission; `None` leaves
+/// pi's own defaults (`off`…`high`) in place when the catalog said nothing.
+fn thinking_level_map(a: &crate::model_abilities::ModelAbilities) -> Option<serde_json::Value> {
+    let options = a.reasoning_options.as_deref()?;
+    let levels = crate::model_abilities::advertised_levels(options);
+    if levels.is_empty() {
+        return None;
+    }
+    let mut map = serde_json::Map::new();
+    for level in levels {
+        map.insert(level.clone(), serde_json::Value::String(level));
+    }
+    Some(serde_json::Value::Object(map))
 }
 // ---- gateway-mode writers (one nestra-gw provider across the 3 files) ----
 
@@ -331,6 +373,9 @@ fn write_gateway_models(config_path: &Path, alias: &crate::config_writer::Gatewa
         if let Some(reasoning) = abilities.reasoning {
             model.insert("reasoning".into(), serde_json::Value::from(reasoning));
         }
+        if let Some(map) = thinking_level_map(abilities) {
+            model.insert("thinkingLevelMap".into(), map);
+        }
     }
     provider.insert("models".into(), serde_json::Value::Array(vec![
         serde_json::Value::Object(model),
@@ -372,11 +417,53 @@ fn write_gateway_settings(
         "defaultModel".into(),
         serde_json::Value::String(alias.model_alias.id.clone()),
     );
+    write_thinking_settings(
+        &mut root,
+        "nestra-gw",
+        &[(
+            alias.model_alias.id.clone(),
+            alias.model_alias.abilities.as_ref(),
+        )],
+    );
     let bytes = serde_json::to_vec_pretty(&root)?;
     if let Some(parent) = settings_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     atomic_write(settings_path, &bytes)
+}
+
+/// Pin chosen thinking levels as pi's per-model defaults
+/// (`settings.json.modelThinkingLevels`, keyed `<provider>/<model>`). The
+/// Nestra-owned provider's entries are replaced wholesale so a cleared level
+/// does not linger; other providers' keys are left alone.
+fn write_thinking_settings(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+    provider_key: &str,
+    models: &[(String, Option<&crate::model_abilities::ModelAbilities>)],
+) {
+    let prefix = format!("{provider_key}/");
+    let entry = root
+        .entry("modelThinkingLevels".to_string())
+        .or_insert_with(|| serde_json::Value::Object(Default::default()));
+    let Some(levels) = entry.as_object_mut() else {
+        return;
+    };
+    levels.retain(|k, _| !k.starts_with(&prefix));
+    for (id, abilities) in models {
+        let Some(a) = abilities else { continue };
+        let Some(level) = a.thinking_level.as_deref() else { continue };
+        let clamped = crate::model_abilities::clamp_level(
+            level,
+            a.reasoning_options.as_deref().unwrap_or(&[]),
+        );
+        levels.insert(
+            format!("{prefix}{id}"),
+            serde_json::Value::String(clamped),
+        );
+    }
+    if levels.is_empty() {
+        root.remove("modelThinkingLevels");
+    }
 }
 
 fn read_json_object(path: &Path) -> AppResult<serde_json::Map<String, serde_json::Value>> {

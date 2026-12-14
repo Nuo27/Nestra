@@ -95,7 +95,7 @@ fn models_array_dedupes_anthropic_tiers() {
         sonnet: "MiniMax-M3".into(),
         opus: "MiniMax-M3".into(),
     };
-    let arr = models_array(&cfg);
+    let arr = models_array(&cfg, &Default::default());
     let ids: Vec<&str> = arr
         .as_array()
         .unwrap()
@@ -246,6 +246,59 @@ fn apply_creates_settings_when_absent() {
 }
 
 // ---- multi-provider ----
+
+#[test]
+fn thinking_level_reaches_models_and_settings() {
+    let (dir, _dir_g) = tmp();
+    let cfg = dir.join("models.json");
+    fs::write(&cfg, FIXTURE).unwrap();
+
+    let mut ctx = ctx_anthropic();
+    ctx.model_abilities.insert(
+        "MiniMax-M3".into(),
+        crate::model_abilities::ModelAbilities {
+            thinking_level: Some("high".into()),
+            reasoning_options: Some(vec![crate::model_abilities::ReasoningOption::Effort {
+                values: vec!["low".into(), "medium".into(), "high".into()],
+            }]),
+            ..Default::default()
+        },
+    );
+    Pi.apply_set(
+        &cfg,
+        &ProviderSet {
+            entries: vec![ctx],
+            default_provider_id: "minimax-cn".into(),
+            default_model: "MiniMax-M3".into(),
+        },
+    )
+    .unwrap();
+
+    let entry = &read_json(&cfg)["providers"]["nestra-minimax-cn"]["models"][0];
+    assert_eq!(entry["thinkingLevelMap"]["high"], "high");
+    assert!(entry["thinkingLevelMap"].get("xhigh").is_none(), "unadvertised levels stay hidden");
+    assert_eq!(
+        read_settings_json(&dir)["modelThinkingLevels"]["nestra-minimax-cn/MiniMax-M3"],
+        "high",
+        "the chosen level is pi's per-model default"
+    );
+
+    // Clearing the level drops the settings entry (Nestra owns the key).
+    Pi.apply_set(
+        &cfg,
+        &ProviderSet {
+            entries: vec![ctx_anthropic()],
+            default_provider_id: "minimax-cn".into(),
+            default_model: "MiniMax-M3".into(),
+        },
+    )
+    .unwrap();
+    assert!(read_settings_json(&dir)
+        .get("modelThinkingLevels")
+        .and_then(|m| m.as_object())
+        .map(|m| !m.contains_key("nestra-minimax-cn/MiniMax-M3"))
+        .unwrap_or(true));
+}
 
 #[test]
 fn apply_set_writes_all_providers_and_default() {

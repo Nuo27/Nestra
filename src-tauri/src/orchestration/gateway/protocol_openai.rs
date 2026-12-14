@@ -194,8 +194,15 @@ async fn forward_one(
     let upstream_body = match route.protocol {
         ProviderKind::Responses => super::convert_responses::chat_to_responses(&rewritten),
         ProviderKind::Anthropic => super::convert::chat_to_anthropic(&rewritten),
-        _ => rewritten,
+        _ => rewritten.clone(),
     };
+    let upstream_body = super::thinking::apply(
+        &rewritten,
+        upstream_body,
+        route.protocol,
+        route.abilities.as_ref(),
+        bridging,
+    );
     let upstream_kind = route.protocol;
     // Relay + observe reuses the Anthropic relay for the mechanics (it
     // streams verbatim + observes usage from SSE or buffered JSON); the
@@ -282,6 +289,13 @@ fn models_payload(abilities: Option<&crate::model_abilities::ModelAbilities>) ->
         .unwrap_or((200_000, 8_192));
     let reasoning = abilities.and_then(|a| a.reasoning).unwrap_or(true);
     let tool_call = abilities.and_then(|a| a.tool_call).unwrap_or(true);
+    // Depth controls the resolved model advertises, plus the level the user
+    // chose for it — so a client that reads model metadata can render them.
+    let thinking_levels = abilities
+        .and_then(|a| a.reasoning_options.as_deref())
+        .map(crate::model_abilities::advertised_levels)
+        .unwrap_or_default();
+    let thinking_level = abilities.and_then(|a| a.thinking_level.clone());
     serde_json::json!({
         "object": "list",
         "data": [{
@@ -292,6 +306,8 @@ fn models_payload(abilities: Option<&crate::model_abilities::ModelAbilities>) ->
             "limit": { "context": context, "output": output },
             "tool_call": tool_call,
             "reasoning": reasoning,
+            "thinking_levels": thinking_levels,
+            "thinking_level": thinking_level,
         }],
     })
 }

@@ -1,15 +1,13 @@
 //! Model ability data sourced from [Models.dev](https://models.dev) — the
 //! same open model database OpenCode itself reads.
 //!
-//! OpenCode's per-model config accepts capability booleans (`reasoning`,
-//! `tool_call`, `attachment`, `temperature`) and a `limit` object. This
-//! module gathers the authoritative abilities
+//! OpenCode's and pi's per-model config accept capability booleans
+//! (`reasoning`, `tool_call`, `attachment`, `temperature`) and a `limit`
+//! object. This module gathers the authoritative abilities
 //! from `https://models.dev/models.json`, caches them in `setting_kv`
-//! (7-day TTL), and exposes lookups the OpenCode adapter turns into
-//! per-model entry fields.
-//!
-//! Hard rule: **only the OpenCode adapter consumes this.** Other writers
-//! stay untouched. Unmatched/offline models fall back to name-only.
+//! (7-day TTL), and exposes lookups the OpenCode / pi adapters turn into
+//! per-model entry fields. The gateway reads the same merged abilities for
+//! per-model wire selection and thinking translation.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -64,6 +62,146 @@ pub struct ModelAbilities {
     /// maps limit/dialect fields explicitly and ignores this).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<CostPerMtok>,
+    /// Which thinking-depth controls the model exposes (models.dev's
+    /// `reasoning_options`). `Some(vec![])` means "reasons, but exposes no
+    /// controls"; `None` means the catalog said nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_options: Option<Vec<ReasoningOption>>,
+    /// The level the user chose for this model. Only ever set by an override
+    /// layer (models.dev never reports it); authoritative over whatever level
+    /// the agent itself sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<String>,
+}
+
+/// One thinking-depth control advertised by a model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ReasoningOption {
+    /// On/off only.
+    Toggle,
+    /// A discrete set of effort values (`low`, `medium`, …).
+    Effort { values: Vec<String> },
+    /// A token budget with optional bounds.
+    BudgetTokens {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<u64>,
+    },
+}
+
+/// Canonical thinking levels, shallowest first. Agent- and wire-specific
+/// vocabularies are normalized onto this order.
+pub const THINKING_LEVELS: [&str; 7] =
+    ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// Token budget for one canonical level. Anthropic has no published
+/// level→budget mapping, so these are Nestra's tuning values (one table, so a
+/// provider that documents its own numbers only needs one edit).
+pub fn level_budget(level: &str) -> Option<u64> {
+    match normalize_level(level).as_str() {
+        "off" => Some(0),
+        "minimal" => Some(1_024),
+        "low" => Some(4_096),
+        "medium" => Some(8_192),
+        "high" => Some(16_384),
+        "xhigh" => Some(32_768),
+        "max" => Some(65_536),
+        _ => None,
+    }
+}
+
+/// Normalize a level token from any agent's vocabulary onto the canonical one
+/// (`none` → `off`, case/whitespace tolerant). Unknown tokens pass through
+/// lowercased.
+pub fn normalize_level(level: &str) -> String {
+    let s = level.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "none" | "disabled" | "false" => "off".into(),
+        "true" => "medium".into(),
+        _ => s,
+    }
+}
+
+fn level_rank(level: &str) -> Option<usize> {
+    THINKING_LEVELS.iter().position(|l| *l == level)
+}
+
+/// The levels a model advertises, in shallow-to-deep order. Effort values are
+/// used verbatim; a budget-only model gets the canonical ladder (the gateway
+/// maps the level onto a token budget).
+pub fn advertised_levels(options: &[ReasoningOption]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut budget_only = false;
+    for o in options {
+        match o {
+            ReasoningOption::Effort { values } => {
+                for v in values {
+                    let n = normalize_level(v);
+                    if level_rank(&n).is_some() && !out.contains(&n) {
+                        out.push(n);
+                    }
+                }
+            }
+            ReasoningOption::Toggle => {
+                if !out.contains(&"off".to_string()) {
+                    out.push("off".into());
+                }
+            }
+            ReasoningOption::BudgetTokens { .. } => budget_only = true,
+        }
+    }
+    if out.is_empty() && budget_only {
+        return THINKING_LEVELS.iter().map(|l| l.to_string()).collect();
+    }
+    out.sort_by_key(|l| level_rank(l).unwrap_or(usize::MAX));
+    out
+}
+
+/// Clamp `requested` onto the model's advertised levels. Picks the deepest
+/// advertised level at or below the request (the Claude Code fallback rule);
+/// falls back to the shallowest when the request is below everything, and
+/// leaves an unconstrained request untouched when the model advertises
+/// nothing.
+pub fn clamp_level(requested: &str, options: &[ReasoningOption]) -> String {
+    let req = normalize_level(requested);
+    let levels = advertised_levels(options);
+    if levels.is_empty() {
+        return req;
+    }
+    if levels.contains(&req) {
+        return req;
+    }
+    match level_rank(&req) {
+        Some(rank) => levels
+            .iter()
+            .filter(|l| level_rank(l).map(|r| r <= rank).unwrap_or(false))
+            .last()
+            .cloned()
+            .unwrap_or_else(|| levels[0].clone()),
+        None => levels[0].clone(),
+    }
+}
+
+/// Map a token budget onto the canonical level the budget table implies
+/// (deepest level whose budget does not exceed `budget`).
+pub fn level_for_budget(budget: u64) -> String {
+    let mut chosen = "off".to_string();
+    for level in THINKING_LEVELS {
+        if level_budget(level).unwrap_or(0) <= budget {
+            chosen = level.to_string();
+        }
+    }
+    chosen
+}
+
+/// Bounds from a model's `budget_tokens` option, when advertised.
+pub fn budget_bounds(options: &[ReasoningOption]) -> Option<(Option<u64>, Option<u64>)> {
+    options.iter().find_map(|o| match o {
+        ReasoningOption::BudgetTokens { min, max } => Some((*min, *max)),
+        _ => None,
+    })
 }
 
 /// Per-million-token prices (USD). Every field optional — only what the
@@ -170,6 +308,32 @@ fn parse_entry(v: &serde_json::Value) -> Option<ModelAbilities> {
         .and_then(parse_modalities);
     let api = v.get("api").and_then(|x| x.as_str()).map(String::from);
     let cost = v.get("cost").and_then(parse_cost);
+    let reasoning_options = v
+        .get("reasoning_options")
+        .and_then(|x| x.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|e| match e.get("type").and_then(|t| t.as_str())? {
+                    "toggle" => Some(ReasoningOption::Toggle),
+                    "effort" => Some(ReasoningOption::Effort {
+                        values: e
+                            .get("values")
+                            .and_then(|x| x.as_array())
+                            .map(|vals| {
+                                vals.iter()
+                                    .filter_map(|s| s.as_str().map(String::from))
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    }),
+                    "budget_tokens" => Some(ReasoningOption::BudgetTokens {
+                        min: e.get("min").and_then(|x| x.as_u64()),
+                        max: e.get("max").and_then(|x| x.as_u64()),
+                    }),
+                    _ => None,
+                })
+                .collect()
+        });
     if reasoning.is_none()
         && tool_call.is_none()
         && attachment.is_none()
@@ -178,10 +342,22 @@ fn parse_entry(v: &serde_json::Value) -> Option<ModelAbilities> {
         && modalities.is_none()
         && api.is_none()
         && cost.is_none()
+        && reasoning_options.is_none()
     {
         return None;
     }
-    Some(ModelAbilities { reasoning, tool_call, attachment, temperature, limit, modalities, api, cost })
+    Some(ModelAbilities {
+        reasoning,
+        tool_call,
+        attachment,
+        temperature,
+        limit,
+        modalities,
+        api,
+        cost,
+        reasoning_options,
+        thinking_level: None,
+    })
 }
 
 /// Parse models.dev's `cost: { input, output, cache_read, cache_write }`
@@ -388,9 +564,9 @@ pub fn subset_for(
     out
 }
 
-/// The ordered `(key, value)` pairs the OpenCode writer appends to a model
-/// entry, in OpenCode schema order. Only fields the abilities object
-/// actually carries — absent fields are omitted entirely.
+/// The ordered `(key, value)` pairs the OpenCode and pi writers append to a
+/// model entry, in schema order. Only fields the abilities object actually
+/// carries — absent fields are omitted entirely.
 pub fn to_model_entry_fields(a: &ModelAbilities) -> Vec<(String, serde_json::Value)> {
     let mut fields = Vec::new();
     if let Some(b) = a.reasoning {
@@ -496,6 +672,8 @@ pub fn merge_field_overrides(
         modalities: override_.modalities.or(default.modalities),
         api: override_.api.or(default.api),
         cost: override_.cost.or(default.cost),
+        reasoning_options: override_.reasoning_options.or(default.reasoning_options),
+        thinking_level: override_.thinking_level.or(default.thinking_level),
     }
 }
 
@@ -713,7 +891,18 @@ fn parse_pi_entry(v: &serde_json::Value) -> Option<ModelAbilities> {
     if reasoning.is_none() && limit.is_none() && api.is_none() {
         return None;
     }
-    Some(ModelAbilities { reasoning, tool_call: None, attachment: None, temperature: None, limit, modalities: None, api, cost: None })
+    Some(ModelAbilities {
+        reasoning,
+        tool_call: None,
+        attachment: None,
+        temperature: None,
+        limit,
+        modalities: None,
+        api,
+        cost: None,
+        reasoning_options: None,
+        thinking_level: None,
+    })
 }
 
 /// Build the abilities index from one pi.dev provider catalog. Keys are

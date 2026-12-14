@@ -28,6 +28,7 @@ fn ok_route(endpoint_id: &str, _ctx: &TaskContext) -> ResolvedRoute {
         cache_strategy: CacheStrategy::Off,
         reason: RouteReason::Explicit,
         route_lineage: Vec::new(),
+        abilities: None,
     }
 }
 

@@ -39,6 +39,8 @@ fn live_write_realistic_opencode_json() {
                             modalities: None,
                             api: None,
                             cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     },
         );
     }
@@ -70,6 +72,8 @@ fn live_write_realistic_opencode_json() {
                             modalities: None,
                             api: None,
                             cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     },
         );
     }
@@ -155,6 +159,8 @@ fn models_map_emits_matched_abilities() {
             modalities: None,
             api: None,
             cost: None,
+            reasoning_options: None,
+            thinking_level: None,
         },
     );
     let ctx = SwitchContext {
@@ -358,6 +364,8 @@ fn apply_gateway_set_passes_alias_abilities_through() {
                 modalities: None,
                 api: None,
                 cost: None,
+                reasoning_options: None,
+                thinking_level: None,
             }),
         },
         tier_aliases: None,
@@ -406,6 +414,8 @@ fn apply_set_emits_ability_fields_into_model_entry() {
                         modalities: None,
                         api: None,
                         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     },
     );
     OpenCode.apply(&cfg, &ctx).unwrap();
@@ -423,6 +433,48 @@ fn apply_set_emits_ability_fields_into_model_entry() {
         .as_object()
         .unwrap()
         .contains_key("MiniMax-M3"));
+}
+
+#[test]
+fn apply_set_writes_thinking_level_into_model_options() {
+    let (dir, _dir_g) = tmp();
+    let cfg = dir.join("opencode.json");
+    fs::write(&cfg, FIXTURE).unwrap();
+
+    let mut ctx = ctx_anthropic(); // @ai-sdk/anthropic npm
+    ctx.model_abilities.insert(
+        "MiniMax-M3".into(),
+        crate::model_abilities::ModelAbilities {
+            thinking_level: Some("high".into()),
+            ..Default::default()
+        },
+    );
+    OpenCode.apply(&cfg, &ctx).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+    let opts = &written["provider"]["nestra-minimax-cn"]["models"]["MiniMax-M3"]["options"];
+    assert_eq!(opts["thinking"]["type"], "enabled");
+    assert_eq!(opts["thinking"]["budgetTokens"], 16_384);
+
+    // OpenAI-compatible providers get `reasoningEffort` instead, with the
+    // deep levels collapsed onto the wire's vocabulary.
+    let mut ctx = ctx_openai();
+    ctx.model_abilities.insert(
+        "gpt-5".into(),
+        crate::model_abilities::ModelAbilities {
+            thinking_level: Some("max".into()),
+            ..Default::default()
+        },
+    );
+    ctx.models = ModelsConfig::Openai {
+        default: "gpt-5".into(),
+        available: vec!["gpt-5".into()],
+    };
+    OpenCode.apply(&cfg, &ctx).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+    let opts = &written["provider"]["nestra-openai"]["models"]["gpt-5"]["options"];
+    assert_eq!(opts["reasoningEffort"], "high");
 }
 
 /// Live-shape regression: rewrite a real opencode.json that mirrors
@@ -459,6 +511,8 @@ fn apply_set_writes_realistic_minimax_plus_zai_config() {
                         modalities: None,
                         api: None,
                         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     },
     );
     minimax.model_abilities.insert(
@@ -475,6 +529,8 @@ fn apply_set_writes_realistic_minimax_plus_zai_config() {
                         modalities: None,
                         api: None,
                         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     },
     );
 
@@ -501,6 +557,8 @@ fn apply_set_writes_realistic_minimax_plus_zai_config() {
                         modalities: None,
                         api: None,
                         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     },
     );
     zai.model_abilities.insert(
@@ -517,6 +575,8 @@ fn apply_set_writes_realistic_minimax_plus_zai_config() {
                         modalities: None,
                         api: None,
                         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     },
     );
     zai.model_abilities.insert(
@@ -533,6 +593,8 @@ fn apply_set_writes_realistic_minimax_plus_zai_config() {
                         modalities: None,
                         api: None,
                         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     },
     );
 

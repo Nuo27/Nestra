@@ -65,8 +65,34 @@ fn apply_writes_env_block_and_preserves_rest() {
     assert!(written.get("permissions").is_some());
 }
 
-fn abilities_with_context(model_id: &str, ctx: u64) -> HashMap<String, ModelAbilities> {
-    let mut m = HashMap::new();
+#[test]
+fn max_thinking_tokens_follows_the_chosen_level() {
+    let (dir, _dir_g) = tmp();
+    let cfg = dir.join("settings.json");
+    fs::write(&cfg, FIXTURE).unwrap();
+
+    let mut c = ctx();
+    c.model_abilities.insert(
+        "claude-default".into(),
+        ModelAbilities {
+            thinking_level: Some("high".into()),
+            ..Default::default()
+        },
+    );
+    ClaudeCode.apply(&cfg, &c).unwrap();
+    let read = |path: &std::path::Path| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    };
+    assert_eq!(read(&cfg)["env"]["MAX_THINKING_TOKENS"], "16384");
+
+    // Clearing the level removes the key (Nestra owns it — a stale budget from
+    // the previous model must not linger).
+    c.model_abilities.clear();
+    ClaudeCode.apply(&cfg, &c).unwrap();
+    assert!(read(&cfg)["env"].get("MAX_THINKING_TOKENS").is_none());
+}
+
+fn abilities_with_context(model_id: &str, ctx: u64) -> HashMap<String, ModelAbilities> {    let mut m = HashMap::new();
     m.insert(
         model_id.into(),
         ModelAbilities {
@@ -78,6 +104,8 @@ fn abilities_with_context(model_id: &str, ctx: u64) -> HashMap<String, ModelAbil
             cost: None,
             limit: Some(ModelLimit { context: ctx, output: 8_000, input: None }),
             modalities: None,
+            reasoning_options: None,
+            thinking_level: None,
         },
     );
     m
@@ -282,6 +310,8 @@ fn tier_slot(id: &str, ctx: u64) -> crate::config_writer::AliasModel {
             modalities: None,
             api: None,
             cost: None,
+            reasoning_options: None,
+            thinking_level: None,
         }),
     }
 }

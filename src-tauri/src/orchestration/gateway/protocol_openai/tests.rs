@@ -64,6 +64,8 @@ fn models_payload_carries_real_abilities_when_resolved() {
         modalities: None,
         api: None,
         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     };
     let v = models_payload(Some(&a));
     let m = &v["data"][0];

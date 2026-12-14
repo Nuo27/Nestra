@@ -742,6 +742,8 @@ fn parse_models_entry(m: &serde_json::Value) -> Option<crate::model_abilities::M
         modalities: None,
         api: None,
         cost: None,
+        reasoning_options: None,
+        thinking_level: None,
     })
 }
 
