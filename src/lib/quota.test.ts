@@ -22,6 +22,7 @@ const FULL: RefreshEndpointConfig = {
   provisioned: true,
   preview_windows: ["5h-token"],
   opencode_workspace_id: "ws_abc-123",
+  login_based: false,
 };
 
 describe("composeEndpointConfig", () => {
@@ -49,6 +50,13 @@ describe("composeEndpointConfig", () => {
     const next = composeEndpointConfig(FULL);
     expect(next).toEqual(FULL);
   });
+
+  it("carries login_based through a full-blob write", () => {
+    // Same serde-default erasure rule as opencode_workspace_id — a full-blob
+    // write that drops the marker would flip the card back to "no key".
+    const next = composeEndpointConfig({ ...FULL, login_based: true });
+    expect(next.login_based).toBe(true);
+  });
 });
 
 describe("planToSelectValue / planFromSelectValue", () => {
@@ -56,6 +64,12 @@ describe("planToSelectValue / planFromSelectValue", () => {
     const plan = planFromSelectValue("opencode_go", { source: "none" }, null);
     expect(plan).toEqual({ source: "preset", kind: "opencode_go" });
     expect(planToSelectValue(plan)).toBe("opencode_go");
+  });
+
+  it("round-trips the openai_business built-in through the select value", () => {
+    const plan = planFromSelectValue("openai_business", { source: "none" }, null);
+    expect(plan).toEqual({ source: "preset", kind: "openai_business" });
+    expect(planToSelectValue(plan)).toBe("openai_business");
   });
 });
 

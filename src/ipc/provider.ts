@@ -21,6 +21,10 @@ export interface ProviderPreset {
    *  or null when the preset has no built-in fetcher. Endpoints created from
    *  the preset inherit this as their query plan. */
   quota_query: BuiltinKind | null;
+  /** Login-based presets (ChatGPT Business) authenticate through an in-app
+   *  OAuth flow instead of a pasted API key — the create dialog hides the
+   *  key field and the backend seeds the model list from `default_model`. */
+  login_based: boolean;
 }
 
 export interface ValidationResult {
@@ -99,6 +103,11 @@ export const endpointCreateWithPreset = (input: {
    *  new endpoint's query plan so the Quota page + keep-alive work without
    *  extra configuration. */
   quotaQuery: BuiltinKind | null;
+  /** Login-based preset (ChatGPT Business): skips key validation/storage;
+   *  the model list is seeded from `defaultModel` instead of a /models
+   *  probe. */
+  loginBased?: boolean;
+  defaultModel?: string | null;
 }) =>
   invoke<CreateWithPresetResult>("endpoint_create_with_preset", {
     id: input.id,
@@ -106,6 +115,8 @@ export const endpointCreateWithPreset = (input: {
     protocols: input.protocols,
     apiKey: input.apiKey,
     quotaQuery: input.quotaQuery,
+    loginBased: input.loginBased ?? false,
+    defaultModel: input.defaultModel ?? null,
   });
 /** Result of the "Fetch models" button. `resolved` = abilities the local
  *  models.dev chain already covers (display-only fallback until saved);

@@ -154,7 +154,9 @@ export function QuotaSettingsDialog({
           {/* OpenCode Go dashboard credentials — the usage query scrapes the
               authenticated dashboard, so it needs a browser session cookie
               (the `auth` cookie from opencode.ai) + the workspace ID. Shown
-              only when the plan is the OpenCode Go built-in. */}
+              only when the plan is the OpenCode Go built-in. (ChatGPT
+              Business login lives on the provider page — it authenticates
+              gateway traffic too, not just quota.) */}
           {plan.source === "preset" && plan.kind === "opencode_go" && (
             <OpencodeCredsFields endpointId={endpoint.id} />
           )}

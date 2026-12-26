@@ -101,6 +101,12 @@ pub struct StoredEndpointConfig {
     /// settings dialog.
     #[serde(default)]
     pub preview_windows: Option<Vec<String>>,
+    /// True when the endpoint authenticates through the Nestra ChatGPT
+    /// login instead of an API key (SIWC token sharing). Stamped at create
+    /// time by the preset's login path; drives the provider card's OAuth
+    /// badge (no "no key" state for these endpoints).
+    #[serde(default)]
+    pub login_based: bool,
 }
 
 /// Load the OpenCode Go dashboard credentials for an endpoint: the workspace
@@ -746,11 +752,15 @@ fn tick(db: &Mutex<rusqlite::Connection>, quota: &crate::orchestration::quota_st
     let enabled_count = endpoints
         .iter()
         .filter(|e| {
-            e.has_api_key
-                && settings
-                    .endpoints
-                    .get(&e.id)
-                    .is_some_and(|c| c.enabled)
+            // Login-based plans (ChatGPT Business) are fetchable without a
+            // key — count them alongside keyed endpoints.
+            let login_plan = settings
+                .endpoints
+                .get(&e.id)
+                .and_then(|c| c.query_plan.as_ref())
+                .is_some_and(crate::endpoint_quota::plan_uses_login);
+            (e.has_api_key || login_plan)
+                && settings.endpoints.get(&e.id).is_some_and(|c| c.enabled)
         })
         .count();
     tracing::debug!(
@@ -759,7 +769,7 @@ fn tick(db: &Mutex<rusqlite::Connection>, quota: &crate::orchestration::quota_st
         "quota worker heartbeat"
     );
 
-    for ep in endpoints.iter().filter(|e| e.has_api_key) {
+    for ep in endpoints.iter() {
         let cfg = match settings.endpoints.get(&ep.id) {
             Some(c) if c.enabled => c.clone(),
             _ => {
@@ -772,10 +782,6 @@ fn tick(db: &Mutex<rusqlite::Connection>, quota: &crate::orchestration::quota_st
         if !should_check_now(&ep.id, cfg.check_rate_secs, now_ms) {
             continue;
         }
-        let key = match secrets::get(&ep.id) {
-            Ok(Some(k)) if !k.is_empty() => k,
-            _ => continue,
-        };
         let plan = resolve_plan(&cfg, ep);
         if !plan.is_active() {
             // Enabled but no query plan — the worker can't observe quota
@@ -784,6 +790,21 @@ fn tick(db: &Mutex<rusqlite::Connection>, quota: &crate::orchestration::quota_st
             update_keepalive(&ep.id, |s| s.phase = KeepAlivePhase::NotConfigured);
             continue;
         }
+        // ChatGPT subscription-sharing sign-ins expose NO usage data (see
+        // `fetch_with_plan`'s OpenaiBusiness arm) — polling would be a
+        // keychain read per tick that always returns the same notice. Park
+        // it: idle, nothing armed, no network.
+        if crate::endpoint_quota::plan_uses_login(&plan) {
+            update_keepalive(&ep.id, |s| {
+                s.phase = KeepAlivePhase::Idle;
+                s.next_fire_at = None;
+            });
+            continue;
+        }
+        let key = match secrets::get(&ep.id) {
+            Ok(Some(k)) if !k.is_empty() => k,
+            _ => continue,
+        };
         // OpenCode Go authenticates its dashboard scrape with a session cookie
         // + workspace ID (not the API key). Load them only for that plan.
         let opencode = if matches!(

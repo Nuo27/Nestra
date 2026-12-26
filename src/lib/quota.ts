@@ -64,6 +64,7 @@ export const BUILTIN_LABEL: Record<BuiltinKind, string> = {
   minimax: "MiniMax",
   openrouter: "OpenRouter",
   opencode_go: "OpenCode Go",
+  openai_business: "OpenAI Business",
   mock: "Local mock",
 };
 
@@ -74,6 +75,7 @@ export const BUILTIN_OPTIONS: { value: BuiltinKind; label: string }[] = [
   { value: "minimax", label: "MiniMax" },
   { value: "openrouter", label: "OpenRouter" },
   { value: "opencode_go", label: "OpenCode Go" },
+  { value: "openai_business", label: "OpenAI Business" },
   { value: "mock", label: "Local mock" },
 ];
 
@@ -155,7 +157,17 @@ export function composeEndpointConfig(
     provisioned: patch.provisioned,
     preview_windows: patch.preview_windows,
     opencode_workspace_id: patch.opencode_workspace_id,
+    login_based: patch.login_based,
   };
+}
+
+/// True when the endpoint authenticates via the Nestra ChatGPT login (SIWC)
+/// instead of an API key — the provider card shows the OAuth state instead
+/// of the "no key" badge. Reads the persisted blob marker (protocol
+/// fingerprints can't distinguish the unified OpenAI preset's two auth
+/// paths).
+export function isLoginBased(cfg: RefreshEndpointConfig | undefined | null): boolean {
+  return cfg?.login_based === true;
 }
 
 /// Inputs to the single-refresh-authority decision. Pure so the deadline logic

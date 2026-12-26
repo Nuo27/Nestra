@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { providerPresets, type BuiltinKind, type ProviderPreset } from "../../ipc";
 import { cancellableInvoke, useGuard } from "../../lib/guard";
 import { Field } from "../controls/Field";
+import { SegmentedControl } from "../controls/SegmentedControl";
 import { Input } from "../ui/input";
 import { Button } from "../controls/Button";
 import { Badge } from "../ui/badge";
@@ -20,7 +21,8 @@ import {
 
 /// Inputs collected by the new create flow. `apiKey` is optional: present
 /// for the single-step preset+key path, absent for the custom path (the
-/// user finishes setup on the edit page).
+/// user finishes setup on the edit page) and for login-based presets
+/// (ChatGPT Business — the OAuth login happens after create).
 export type CreateInput = {
   display_name: string;
   protocols: { protocol: string; base_url: string }[];
@@ -29,6 +31,10 @@ export type CreateInput = {
   /// or presets with no built-in fetcher). Stamped as the new endpoint's
   /// query plan so the Quota page + keep-alive work without extra config.
   quota_query: BuiltinKind | null;
+  /// Login-based preset (ChatGPT Business): no key; the backend seeds the
+  /// model list from `default_model`.
+  login_based?: boolean;
+  default_model?: string | null;
 };
 
 export function slugify(name: string): string {
@@ -74,6 +80,11 @@ export function CreateProviderDialog({
 
   const preset = presets.find((p) => p.id === presetId) ?? null;
   const isCustom = presetId === "custom";
+  // Login-capable presets (the unified OpenAI entry) offer BOTH auth paths:
+  // a pasted API key (classic) or the ChatGPT login (SIWC). Defaults to the
+  // login — it's the zero-key path. Key-only presets skip the toggle.
+  const [authMethod, setAuthMethod] = useState<"login" | "key">("login");
+  const loginCapable = preset?.login_based ?? false;
 
   // Filter presets by name or base URL. Case-insensitive substring match.
   const namedPresets = useMemo(() => {
@@ -106,18 +117,24 @@ export function CreateProviderDialog({
   const idClash = previewId ? existingIds.includes(previewId) : false;
 
   // Validation: a name is always required. For a preset (non-custom) the key
-  // is also required (the whole point of the single-step flow). For custom,
-  // no key is collected.
+  // is required on the key path (the whole point of the single-step flow);
+  // the login path needs no key at all. For custom, no key is collected.
+  const useLogin = loginCapable && authMethod === "login";
   const canSubmit =
-    displayName.trim().length > 0 && (isCustom || apiKey.trim().length > 0);
+    displayName.trim().length > 0 &&
+    (isCustom || useLogin || apiKey.trim().length > 0);
 
   const submit = () => {
     if (!canSubmit || pending) return;
     onSubmit({
       display_name: displayName.trim(),
       protocols: preset?.protocols ?? [],
-      apiKey: isCustom ? undefined : apiKey.trim(),
-      quota_query: preset?.quota_query ?? null,
+      apiKey: isCustom || useLogin ? undefined : apiKey.trim(),
+      // The subscription usage windows only exist on the login path — a
+      // key-based endpoint carries no built-in fetcher.
+      quota_query: useLogin ? (preset?.quota_query ?? null) : null,
+      login_based: useLogin,
+      default_model: useLogin ? (preset?.default_model ?? null) : null,
     });
   };
 
@@ -167,6 +184,7 @@ export function CreateProviderDialog({
                   protocols: [],
                   default_model: null,
                   quota_query: null,
+                  login_based: false,
                 }}
                 selected={isCustom}
                 onClick={() => {
@@ -179,8 +197,34 @@ export function CreateProviderDialog({
             )}
           </div>
 
-          {/* API key — only for a non-custom preset. */}
-          {preset && !isCustom && (
+          {/* Auth method — only for login-capable presets (the unified
+              OpenAI entry): paste a key or sign in with ChatGPT. */}
+          {preset && !isCustom && loginCapable && (
+            <Field label={t("providers.authMethod")}>
+              <SegmentedControl
+                size="sm"
+                ariaLabel={t("providers.authMethod")}
+                items={[
+                  { value: "login", label: t("providers.authMethodLogin") },
+                  { value: "key", label: t("providers.authMethodKey") },
+                ]}
+                value={authMethod}
+                onChange={setAuthMethod}
+              />
+            </Field>
+          )}
+
+          {/* Login path: no key field — the OAuth login happens on the
+              provider page after create. */}
+          {preset && !isCustom && useLogin && (
+            <InsetBlock pad="p-2.5" className="text-xs text-subtle">
+              {t("providers.chatgptCreateHint")}
+            </InsetBlock>
+          )}
+
+          {/* API key — key path (non-custom presets that either have no
+              login capability or have the key auth selected). */}
+          {preset && !isCustom && !useLogin && (
             <Field
               label={t("providers.apiKey")}
               hint={
@@ -235,7 +279,9 @@ export function CreateProviderDialog({
         <DialogFooter>
           <Button variant="ghost" onClick={onCancel} disabled={pending}>{t("common.cancel")}</Button>
           <Button variant="primary" loading={pending} disabled={!canSubmit} onClick={submit}>
-            {isCustom ? t("providers.createProvider") : t("providers.createValidate")}
+            {isCustom || useLogin
+              ? t("providers.createProvider")
+              : t("providers.createValidate")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -271,11 +317,16 @@ function PresetTile({
     >
       <span className="flex w-full items-center justify-between gap-1">
         <span className="truncate text-sm font-medium">{preset.display_name}</span>
-        {!isCustom && protoCount > 1 && (
-          <Badge tone="neutral" variant="soft">
-            {protoCount}
-          </Badge>
-        )}
+        <span className="flex items-center gap-1">
+          {!isCustom && preset.login_based && (
+            <Badge tone="neutral" variant="soft">{t("providers.oauthTileBadge")}</Badge>
+          )}
+          {!isCustom && protoCount > 1 && (
+            <Badge tone="neutral" variant="soft">
+              {protoCount}
+            </Badge>
+          )}
+        </span>
       </span>
       <span className="w-full truncate font-mono text-2xs text-subtle">
         {isCustom ? t("providers.configureManually") : (firstUrl ?? "—")}

@@ -795,7 +795,7 @@ fn build_gateway_state(
         health: state.orch_health.clone(),
         quota: state.orch_quota.clone(),
         affinity: state.orch_affinity.clone(),
-        credential_reader: Arc::new(|endpoint_id| crate::secrets::get(endpoint_id)),
+        credential_reader: Arc::new(|endpoint_id| crate::chatgpt_oauth::credential_for(endpoint_id)),
         loopback_token: state.gateway.token.clone(),
         tuning: state.gateway_tuning.clone(),
     })

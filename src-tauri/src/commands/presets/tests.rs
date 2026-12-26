@@ -44,6 +44,38 @@ fn provider_presets_sorted_alphabetically_with_custom_last() {
         minimax_cn.protocols[0].base_url,
         "https://api.minimaxi.com/anthropic"
     );
+    // ONE unified OpenAI entry: both wire rows on api.openai.com, login
+    // capable (SIWC) + login-borne quota query.
+    let openai = presets
+        .iter()
+        .find(|p| p.id == "openai")
+        .expect("openai preset");
+    assert!(openai.login_based);
+    assert_eq!(openai.protocols.len(), 2);
+    assert!(openai.protocols.iter().any(|p| p.protocol == "openai-comp"));
+    assert!(openai.protocols.iter().any(|p| p.protocol == "response-api"));
+    assert!(openai
+        .protocols
+        .iter()
+        .all(|p| p.base_url == "https://api.openai.com/v1"));
+    assert_eq!(openai.default_model.as_deref(), Some("gpt-6.1-sol"));
+    assert!(matches!(
+        openai.quota_query,
+        Some(crate::endpoint_quota::BuiltinKind::OpenaiBusiness)
+    ));
+    // The old split entries are gone — exactly one OpenAI entry.
+    assert!(!presets.iter().any(|p| p.id == "openai-business"));
+    assert!(!presets.iter().any(|p| p.id == "openai-responses"));
+    assert_eq!(
+        presets.iter().filter(|p| p.id.starts_with("openai")).count(),
+        1
+    );
+    // Every OTHER preset is key-based.
+    for p in &presets {
+        if p.id != "openai" {
+            assert!(!p.login_based, "preset {} unexpectedly login-based", p.id);
+        }
+    }
 }
 
 #[test]

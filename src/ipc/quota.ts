@@ -40,7 +40,7 @@ export interface QuotaExtractorConfig {
 
 /// A built-in provider quota fetcher — the dispatch key for the `preset`
 /// query plan. Mirrors `endpoint_quota::BuiltinKind` (snake_case on the wire).
-export type BuiltinKind = "zai" | "minimax" | "openrouter" | "opencode_go" | "mock";
+export type BuiltinKind = "zai" | "minimax" | "openrouter" | "opencode_go" | "mock" | "openai_business";
 
 /// How an endpoint's quota is queried — the unified "query plan". Mirrors
 /// `endpoint_quota::QuotaQueryPlan` (internally tagged on `source`). `none`
@@ -80,6 +80,11 @@ export interface RefreshEndpointConfig {
    *  full-blob settings write (`quota_refresh_set_settings` replaces the
    *  whole blob) or the server's serde default silently erases it. */
   opencode_workspace_id?: string | null;
+  /** True when the endpoint authenticates via the Nestra ChatGPT login
+   *  (SIWC) instead of an API key — stamped at create time; the provider
+   *  card shows the OAuth state instead of "no key". Carry through every
+   *  full-blob write (same serde-default erasure rule as above). */
+  login_based?: boolean;
 }
 
 export interface RefreshSettings {
@@ -162,3 +167,38 @@ export interface KeepAliveState {
 }
 export const quotaKeepaliveStatus = (endpointId: string) =>
   invoke<KeepAliveState>("quota_keepalive_status", { endpointId });
+
+// ---- ChatGPT Business (Sign-in-with-ChatGPT) login ----
+
+/// Tauri event the backend emits when a login attempt settles. Mirrors
+/// `chatgpt_oauth::LOGIN_RESULT_EVENT`.
+export const CHATGPT_LOGIN_EVENT = "chatgpt-login-result";
+
+/// Fired by the backend when a login attempt settles (success or failure),
+/// while the frontend login spinner is up. Mirrors
+/// `chatgpt_oauth::LoginResult`.
+export interface ChatgptLoginResult {
+  endpoint_id: string;
+  ok: boolean;
+  error: string | null;
+  plan_type: string | null;
+}
+
+/// UI-safe login projection — account id / plan type / expiry only, never
+/// tokens (mirrors `chatgpt_oauth::LoginStatus`).
+export interface ChatgptLoginStatus {
+  has_login: boolean;
+  account_id: string | null;
+  plan_type: string | null;
+  expires_at_ms: number | null;
+  token_expired: boolean;
+}
+
+/// Starts the browser OAuth flow and resolves with the authorize URL the
+/// caller opens via `openUrl`. Completion arrives via `ChatgptLoginResult`.
+export const chatgptLoginStart = (endpointId: string) =>
+  invoke<string>("chatgpt_login_start", { endpointId });
+export const chatgptLoginStatus = (endpointId: string) =>
+  invoke<ChatgptLoginStatus>("chatgpt_login_status", { endpointId });
+export const chatgptLogout = (endpointId: string) =>
+  invoke<void>("chatgpt_logout", { endpointId });

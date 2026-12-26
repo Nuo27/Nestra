@@ -412,6 +412,10 @@ pub struct CreateWithPresetResult {
 /// Each protocol pair is validated + URL-cleaned exactly as
 /// `endpoint_add_protocol` would; a malformed protocol in the preset is
 /// skipped (best-effort) rather than failing the whole create.
+/// Create an endpoint from a preset. `login_based` presets (ChatGPT
+/// Business) carry no API key — auth is the Nestra OAuth login, so key
+/// validation + storage are skipped and the model list is seeded from
+/// `default_model` (the backend has no `/models` probe for it).
 #[tauri::command]
 pub async fn endpoint_create_with_preset(
     state: State<'_, crate::AppState>,
@@ -420,13 +424,16 @@ pub async fn endpoint_create_with_preset(
     protocols: Vec<ProtocolInfo>,
     api_key: String,
     quota_query: Option<crate::endpoint_quota::BuiltinKind>,
+    login_based: Option<bool>,
+    default_model: Option<String>,
 ) -> AppResult<CreateWithPresetResult> {
     validate_id(&id)?;
+    let login_based = login_based.unwrap_or(false);
     let name = display_name.trim().to_string();
     if name.is_empty() {
         return Err(AppError::Validation("display_name cannot be empty".into()));
     }
-    if api_key.trim().is_empty() {
+    if !login_based && api_key.trim().is_empty() {
         return Err(AppError::Validation("API key cannot be empty".into()));
     }
     let db = state.db.clone();
@@ -507,12 +514,52 @@ pub async fn endpoint_create_with_preset(
             }
         }
 
-        // 3. Validate the key against the freshly-added protocols.
+        // 3. Key-based presets validate the key against the freshly-added
+        // protocols; login-based presets have no key — seed the model list
+        // from the preset default instead and pin the model's wire dialect
+        // to Responses (the endpoint's protocol row), so `wire_for_model`
+        // routes to the Responses wire without depending on a models.dev
+        // entry for the model.
         let endpoint = {
             let conn = db.lock().map_err(|e| AppError::Internal(e.to_string()))?;
             db::get_endpoint(&conn, &id)?
                 .ok_or_else(|| AppError::Internal("endpoint disappeared before validation".into()))?
         };
+        if login_based {
+            let model = default_model.clone().unwrap_or_default();
+            if model.is_empty() {
+                return Ok(CreateWithPresetResult {
+                    id,
+                    validation: ValidationResult {
+                        ok: false,
+                        error_code: Some("no_default_model".into()),
+                        message: Some(
+                            "login-based preset carried no default model — add models on the edit page".into(),
+                        ),
+                    },
+                });
+            }
+            let cached_str = build_models_json(vec![model.clone()])?;
+            let overrides = serde_json::json!({ model.as_str(): { "api": "response-api" } });
+            let ep_id = id.clone();
+            let conn = db.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+            db::set_endpoint_models(&conn, &id, &cached_str)?;
+            db::set_endpoint_model_abilities(&conn, &id, Some(&overrides.to_string()))?;
+            // Persist the login-based marker so the provider card shows the
+            // OAuth state instead of "no key" (same blob as the query plan).
+            if let Err(e) = crate::quota_refresh::update_settings(&conn, |settings| {
+                let entry = settings.endpoints.entry(ep_id).or_default();
+                entry.login_based = true;
+            }) {
+                tracing::warn!(endpoint = %id, error = %e, "failed to stamp login_based marker");
+            }
+            let _ = crate::model_abilities::refresh(&conn, false);
+            tracing::info!(endpoint = %id, model = %model, "login-based preset endpoint created");
+            return Ok(CreateWithPresetResult {
+                id,
+                validation: ValidationResult { ok: true, error_code: None, message: None },
+            });
+        }
         match validate_key_against_protocols(&id, &endpoint.protocols, &api_key.trim()) {
             Ok((primary_protocol, models)) => {
                 let cached_str = build_models_json(models)?;
@@ -879,9 +926,18 @@ pub async fn endpoint_fetch_quota(
             let cfg = settings.endpoints.get(&id).cloned().unwrap_or_default();
             (endpoint, cfg)
         };
-        let key = secrets::get(&id)?
-            .ok_or_else(|| AppError::Validation("API key not set — open detail page to enter one".into()))?;
         let plan = crate::quota_refresh::resolve_plan(&cfg, &endpoint);
+        // Login-based plans (ChatGPT Business) authenticate via the Nestra
+        // OAuth login — no API key exists for the endpoint, and the fetcher
+        // surfaces a clear "not logged in" snapshot when the login is
+        // missing.
+        let key = if crate::endpoint_quota::plan_uses_login(&plan) {
+            String::new()
+        } else {
+            secrets::get(&id)?.ok_or_else(|| {
+                AppError::Validation("API key not set — open detail page to enter one".into())
+            })?
+        };
         // OpenCode Go authenticates its dashboard scrape with a session cookie
         // + workspace ID (not the API key). Load them only for that plan; the
         // fetcher surfaces a clear "creds not set" snapshot when absent.
@@ -895,14 +951,16 @@ pub async fn endpoint_fetch_quota(
         } else {
             None
         };
-        // A Preset/Mock plan needs a resolvable quota URL; Custom + OpenCode
-        // Go supply their own. Surface a clear validation error before the
-        // network. (OpenCode Go endpoints always carry /v1 protocols anyway.)
+        // A Preset/Mock plan needs a resolvable quota URL; Custom, OpenCode
+        // Go and ChatGPT Business supply their own. Surface a clear
+        // validation error before the network. (OpenCode Go endpoints always
+        // carry /v1 protocols anyway.)
         if !matches!(
             plan,
             crate::endpoint_quota::QuotaQueryPlan::Custom(_)
                 | crate::endpoint_quota::QuotaQueryPlan::Preset {
                     kind: crate::endpoint_quota::BuiltinKind::OpencodeGo
+                        | crate::endpoint_quota::BuiltinKind::OpenaiBusiness
                 }
         ) {
             db::pick_quota_url(&endpoint.protocols).ok_or_else(|| AppError::Validation(

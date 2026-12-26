@@ -15,6 +15,8 @@ use crate::db::ProtocolEntry;
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 const TIMEOUT: u64 = 20;
 
@@ -93,6 +95,26 @@ pub fn fetch_with_plan(
                     },
                 },
                 BuiltinKind::Mock => fetch_mock(&url, key),
+                BuiltinKind::OpenaiBusiness => {
+                    // Sign-in-with-ChatGPT (subscription-sharing) tokens
+                    // carry NO usage data by OpenAI's design: the chatgpt.com
+                    // usage surface rejects them (audience is
+                    // api.openai.com) and api.openai.com responses carry no
+                    // `x-codex-*` window headers. Verified live + matches
+                    // pi-chatgpt-pool's `supportsUsage` guard. The only data
+                    // source is the gateway's own traffic snapshots (which
+                    // would carry windows if OpenAI ever starts sending
+                    // them); otherwise the card states the limitation.
+                    if let Some(snap) = last_codex_snapshot(&endpoint.id) {
+                        return snap;
+                    }
+                    if !crate::chatgpt_oauth::has_login(&endpoint.id) {
+                        return err(
+                            "ChatGPT login not completed — sign in on the provider page".into(),
+                        );
+                    }
+                    err("Usage windows are not available for ChatGPT subscription-sharing sign-ins — OpenAI does not expose them to these tokens. Usage shows here only if the gateway observes window headers on live traffic.".into())
+                }
             }
         }
         QuotaQueryPlan::Custom(cfg) => {
@@ -131,6 +153,11 @@ pub enum BuiltinKind {
     /// — used by scripts/mock-upstream.cjs so the Quota page + keep-alive
     /// can be exercised without a real provider.
     Mock,
+    /// ChatGPT Business (Sign-in-with-ChatGPT) plan usage. Authenticates
+    /// with the Nestra OAuth login (`chatgpt_oauth.rs`), not an API key —
+    /// endpoints of this kind carry no key at all, and the plan is
+    /// observe-only (clock-reset windows; no traffic endpoint to ping).
+    OpenaiBusiness,
 }
 
 /// How an endpoint's quota is queried — the unified "query plan" concept.
@@ -162,6 +189,19 @@ impl QuotaQueryPlan {
     pub fn is_active(&self) -> bool {
         !matches!(self, QuotaQueryPlan::None)
     }
+}
+
+/// True when the plan authenticates via the Nestra ChatGPT login instead of
+/// an API key (`OpenaiBusiness`). The keep-alive worker includes keyless
+/// endpoints whose plan is login-based, and `endpoint_fetch_quota` skips the
+/// API-key requirement for them.
+pub fn plan_uses_login(plan: &QuotaQueryPlan) -> bool {
+    matches!(
+        plan,
+        QuotaQueryPlan::Preset {
+            kind: BuiltinKind::OpenaiBusiness
+        }
+    )
 }
 
 /// Resolve a built-in fetcher kind from the endpoint's base_url host. Legacy
@@ -938,6 +978,83 @@ fn fetch_opencode_go(cookie: &str, workspace_id: &str) -> EndpointQuota {
     let now_ms = chrono::Utc::now().timestamp_millis();
     parse_opencode_go_html(&body, now_ms)
 }
+
+// ---- ChatGPT Business ----
+
+/// Last usage windows observed from real gateway traffic (the upstream's
+/// `x-codex-*` response headers), per endpoint. The proactive usage surface
+/// rejects SIWC tokens (audience mismatch), so this snapshot is the quota
+/// card's data source for the plan — it fills in after the first routed
+/// request through the gateway.
+static LAST_CODEX_SNAPSHOT: LazyLock<Mutex<HashMap<String, EndpointQuota>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Record usage windows from an upstream response's `x-codex-*` headers.
+/// Called by the gateway on every dial; a no-op when the header family is
+/// absent (any non-subscription upstream).
+pub fn record_codex_rate_limit_headers(endpoint_id: &str, headers: &[(String, String)]) {
+    let Some(items) = parse_codex_rate_limit_headers(headers) else {
+        return;
+    };
+    let snapshot = EndpointQuota {
+        ok: true,
+        plan: Some("chatgpt-business".into()),
+        error: None,
+        items,
+    };
+    if let Ok(mut map) = LAST_CODEX_SNAPSHOT.lock() {
+        map.insert(endpoint_id.to_string(), snapshot);
+    }
+}
+
+/// The last gateway-observed usage snapshot for an endpoint, if any.
+pub fn last_codex_snapshot(endpoint_id: &str) -> Option<EndpointQuota> {
+    LAST_CODEX_SNAPSHOT
+        .lock()
+        .ok()
+        .and_then(|m| m.get(endpoint_id).cloned())
+}
+
+/// Parse the `x-codex-*` response-header family into quota items (no
+/// network): `x-codex-primary-used-percent` + `x-codex-primary-reset-at`
+/// (unix seconds) → the "5h" window, `x-codex-secondary-*` → "weekly".
+/// Header names compare case-insensitively; `None` when no window headers
+/// are present.
+fn parse_codex_rate_limit_headers(headers: &[(String, String)]) -> Option<Vec<QuotaItem>> {
+    let lookup = |suffix: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(&format!("x-codex-{suffix}")))
+            .map(|(_, v)| v.clone())
+    };
+    let mut items = Vec::new();
+    for (window, name) in [("primary", "5h"), ("secondary", "weekly")] {
+        let Some(pct) = lookup(&format!("{window}-used-percent")).and_then(|v| v.parse::<f64>().ok())
+        else {
+            continue;
+        };
+        let resets_at_ms = lookup(&format!("{window}-reset-at"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|s| (s as i64) * 1000);
+        items.push(QuotaItem {
+            name: name.into(),
+            pct: pct.clamp(0.0, 100.0),
+            used: None,
+            total: None,
+            remaining: None,
+            resets_in: None,
+            resets_at_ms,
+            unit: None,
+            is_balance: false,
+        });
+    }
+    if items.is_empty() {
+        None
+    } else {
+        Some(items)
+    }
+}
+
 
 #[cfg(test)]
 mod tests;

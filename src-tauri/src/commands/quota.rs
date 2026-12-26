@@ -149,3 +149,39 @@ pub fn quota_keepalive_status(
 ) -> crate::quota_refresh::KeepAliveState {
     crate::quota_refresh::keepalive_state(&endpoint_id)
 }
+
+// ---- ChatGPT Business (Sign-in-with-ChatGPT) login ----
+// Tokens live in `chatgpt_oauth.rs` / `secrets.rs` and are never surfaced —
+// only the account/plan projection is.
+
+/// Start the browser OAuth flow for an endpoint: returns the authorize URL
+/// for the frontend to open, runs the loopback callback + token exchange in
+/// the background, and emits `chatgpt-login-result` when it settles.
+#[tauri::command]
+pub async fn chatgpt_login_start(
+    state: State<'_, crate::AppState>,
+    app: tauri::AppHandle,
+    endpoint_id: String,
+) -> AppResult<String> {
+    crate::chatgpt_oauth::login_start(endpoint_id, app, state.db.clone()).await
+}
+
+/// UI-safe login projection (account id, plan type, expiry — no tokens).
+#[tauri::command]
+pub fn chatgpt_login_status(
+    endpoint_id: String,
+) -> AppResult<crate::chatgpt_oauth::LoginStatus> {
+    crate::chatgpt_oauth::login_status(&endpoint_id)
+}
+
+/// Drop the stored login + cache and clear the quota plan's provisioned
+/// gate so a future login must re-verify with a fetch.
+#[tauri::command]
+pub fn chatgpt_logout(state: State<'_, crate::AppState>, endpoint_id: String) -> AppResult<()> {
+    crate::chatgpt_oauth::logout(&endpoint_id)?;
+    let conn = state.db.lock().map_err(|e| AppError::Internal(e.to_string()))?;
+    crate::quota_refresh::update_settings(&conn, |settings| {
+        let entry = settings.endpoints.entry(endpoint_id).or_default();
+        entry.provisioned = Some(false);
+    })
+}

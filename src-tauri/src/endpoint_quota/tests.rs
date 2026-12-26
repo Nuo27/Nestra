@@ -386,3 +386,73 @@ fn fetch_with_plan_opencode_without_creds_is_clear_error() {
     assert!(!q.ok);
     assert!(q.error.as_deref().unwrap().contains("cookie + workspace ID not set"));
 }
+// ---- ChatGPT Business x-codex-* header parsing (real-traffic snapshot) ----
+
+#[test]
+fn codex_rate_limit_headers_parse_both_windows() {
+    let headers = vec![
+        ("X-Codex-Primary-Used-Percent".to_string(), "42.5".to_string()),
+        ("x-codex-primary-window-minutes".to_string(), "300".to_string()),
+        ("X-Codex-Primary-Reset-At".to_string(), "1700000000".to_string()),
+        ("x-codex-secondary-used-percent".to_string(), "15".to_string()),
+        ("x-codex-secondary-reset-at".to_string(), "1700604800".to_string()),
+    ];
+    let items = parse_codex_rate_limit_headers(&headers).expect("windows present");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].name, "5h");
+    assert_eq!(items[0].pct, 42.5);
+    assert_eq!(items[0].resets_at_ms, Some(1_700_000_000_000));
+    assert_eq!(items[1].name, "weekly");
+    assert_eq!(items[1].pct, 15.0);
+    assert!(!items[0].is_balance);
+}
+
+#[test]
+fn codex_rate_limit_headers_none_when_family_absent() {
+    assert!(parse_codex_rate_limit_headers(&[]).is_none());
+    let anthropic_style = vec![
+        ("anthropic-ratelimit-tokens-remaining".to_string(), "100".to_string()),
+        ("x-ratelimit-remaining-tokens".to_string(), "100".to_string()),
+    ];
+    assert!(parse_codex_rate_limit_headers(&anthropic_style).is_none());
+    // Percent headers present but unparseable → no item for that window.
+    let garbage = vec![("x-codex-primary-used-percent".to_string(), "abc".to_string())];
+    assert!(parse_codex_rate_limit_headers(&garbage).is_none());
+}
+
+#[test]
+fn codex_rate_limit_headers_single_window_is_enough() {
+    let headers = vec![
+        ("x-codex-secondary-used-percent".to_string(), "53".to_string()),
+        ("x-codex-secondary-reset-at".to_string(), "1793870576".to_string()),
+    ];
+    let items = parse_codex_rate_limit_headers(&headers).expect("weekly present");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].name, "weekly");
+    assert_eq!(items[0].resets_at_ms, Some(1_793_870_576_000));
+}
+
+#[test]
+fn record_codex_snapshot_then_fetch_with_plan_reads_it() {
+    // No snapshot + no login → the login hint (test endpoint ids never carry
+    // a login blob).
+    let endpoint = ep(&[("response-api", "https://api.openai.com/v1")]);
+    let plan = QuotaQueryPlan::Preset { kind: BuiltinKind::OpenaiBusiness };
+    let q = fetch_with_plan(&endpoint, "", &plan, None);
+    assert!(!q.ok);
+    assert!(q.error.as_deref().unwrap().contains("login not completed"));
+
+    // A gateway traffic snapshot (if OpenAI ever sends `x-codex-*` on a
+    // subscription dial) becomes the fetch result — no login, no network.
+    record_codex_rate_limit_headers(
+        "ep-test",
+        &[("x-codex-primary-used-percent".to_string(), "10".to_string())],
+    );
+    let q = fetch_with_plan(&endpoint, "", &plan, None);
+    assert!(q.ok, "snapshot must serve the plan: {:?}", q.error);
+    assert_eq!(q.plan.as_deref(), Some("chatgpt-business"));
+    assert_eq!(q.items[0].name, "5h");
+    assert_eq!(q.items[0].pct, 10.0);
+    // Cleanup so other tests in this binary don't inherit the snapshot.
+    LAST_CODEX_SNAPSHOT.lock().unwrap().clear();
+}

@@ -1,5 +1,6 @@
 mod commands;
 pub mod agents;
+pub mod chatgpt_oauth;
 pub mod config_writer;
 mod db;
 mod endpoint_quota;
@@ -304,7 +305,7 @@ pub fn run() {
                             quota: orch_quota.clone(),
                             affinity: orch_affinity.clone(),
                             credential_reader: Arc::new(|endpoint_id| {
-                                crate::secrets::get(endpoint_id)
+                                crate::chatgpt_oauth::credential_for(endpoint_id)
                             }),
                             loopback_token: app.state::<AppState>().gateway.token.clone(),
                             tuning: app.state::<AppState>().gateway_tuning.clone(),
@@ -428,6 +429,10 @@ pub fn run() {
             commands::quota::quota_keepalive_preview,
             commands::quota::quota_ping_now,
             commands::quota::quota_keepalive_status,
+            // ChatGPT Business login (Sign-in-with-ChatGPT)
+            commands::quota::chatgpt_login_start,
+            commands::quota::chatgpt_login_status,
+            commands::quota::chatgpt_logout,
             // Presets
             commands::presets::provider_presets,
             // Agent

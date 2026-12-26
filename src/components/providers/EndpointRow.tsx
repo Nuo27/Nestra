@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { HeartPulse } from "lucide-react";
 import {
+  chatgptLoginStatus,
   endpointFetchQuota,
   providerHealthSnapshot,
   quotaKeepaliveStatus,
@@ -14,10 +15,11 @@ import {
 } from "../../ipc";
 import { useUI } from "../../stores/ui";
 import { qk } from "../../lib/queries";
-import { isPlanActive, resolvePlan } from "../../lib/quota";
+import { isLoginBased, isPlanActive, resolvePlan } from "../../lib/quota";
 import { DEFAULT_CFG } from "../../lib/quotaRefresh";
 import { keepaliveMeta } from "../../lib/keepalive";
-import { fmtMoney } from "../../lib/format";
+import { fmtInt, fmtMoney } from "../../lib/format";
+import { protocolLabel } from "../../lib/providerForm";
 import { useResumeInvalidate } from "../../lib/useResumeInvalidate";
 import { Card } from "../controls/Card";
 import { Button } from "../controls/Button";
@@ -57,6 +59,17 @@ export function EndpointRow({
   const keyInvalid = endpoint.status === "invalid";
   const keyValid = endpoint.status === "valid";
 
+  // Login-based endpoints (ChatGPT login instead of an API key) never carry
+  // a key — the "no key ?" state would be noise. Their status comes from
+  // the login itself (shared queryKey with the login card → deduped).
+  const refreshQ = useQuery({ queryKey: qk.quotaRefresh(), queryFn: quotaRefreshGet });
+  const loginBased = isLoginBased(refreshQ.data?.endpoints[endpoint.id]);
+  const loginQ = useQuery({
+    queryKey: qk.chatgptLogin(endpoint.id),
+    queryFn: () => chatgptLoginStatus(endpoint.id),
+    enabled: loginBased,
+  });
+
   // Two nested ternaries (status + badge) collapsed into one lookup table —
   // the four (configured, keyInvalid, keyValid) combinations map 1:1.
   const combo = !configured
@@ -75,11 +88,15 @@ export function EndpointRow({
     valid: { status: "ok", badge: { tone: "success", labelKey: "providers.badgeValid" } },
     unvalidated: { status: "outdated", badge: { tone: "warning", labelKey: "providers.badgeUnvalidated" } },
   };
-  const { status, badge } = STATUS_BY_COMBO[combo];
+  const { status, badge } = loginBased
+    ? loginQ.data?.has_login
+      ? { status: "ok" as const, badge: { tone: "success" as const, labelKey: "providers.badgeOauth" } }
+      : { status: "unknown" as const, badge: { tone: "neutral" as const, labelKey: "providers.badgeOauthSignedOut" } }
+    : STATUS_BY_COMBO[combo];
 
   const protoSummary =
     endpoint.protocols.length > 0
-      ? endpoint.protocols.map((p) => p.protocol).join(" · ")
+      ? endpoint.protocols.map((p) => protocolLabel(p.protocol)).join(" · ")
       : null;
 
   const edit = () => navigate({ to: "/providers/$id", params: { id: endpoint.id } });
@@ -88,7 +105,6 @@ export function EndpointRow({
   return (
     <Card
       padding="sm"
-      className={keyInvalid ? "opacity-80" : ""}
       footer={
         <div className="flex items-center justify-between">
           <KeepAliveChip endpointId={endpoint.id} />
@@ -104,28 +120,24 @@ export function EndpointRow({
       }
     >
       {/* Header — identity + status (not clickable; actions live in the
-          footer). */}
-      <div className="-m-1 flex items-center gap-3 p-1">
-        <StatusDot status={status} title={t(badge.labelKey)} />
-        <span className="min-w-0 flex-1 truncate text-md font-medium">
-          {endpoint.display_name}
-        </span>
-
-        {/* Protocol summary — mono, subtle. Hidden on narrow widths to keep
-            the row legible (the badge + name take priority); `min-w-0
-            truncate` (not shrink-0) so a long dual-protocol label yields to
-            the badges instead of pushing the row past the card edge. */}
-        {protoSummary && (
-          <span className="hidden min-w-0 truncate font-mono text-xs text-subtle sm:inline">
-            {protoSummary}
+          footer). Line 1 is the name row; the wire protocols sit on their
+          own quiet line under it so they never squeeze the name. */}
+      <div className="-m-1 p-1">
+        <div className="flex items-center gap-3">
+          <StatusDot status={status} title={t(badge.labelKey)} />
+          <span className="min-w-0 flex-1 truncate text-md font-medium">
+            {endpoint.display_name}
           </span>
+          <Badge tone={badge.tone} variant="soft">
+            {t(badge.labelKey)}
+          </Badge>
+          <BreakerBadge endpointId={endpoint.id} />
+        </div>
+        {protoSummary && (
+          <div className="mt-0.5 truncate font-mono text-2xs text-subtle">
+            {protoSummary}
+          </div>
         )}
-
-        <Badge tone={badge.tone} variant="soft">
-          {t(badge.labelKey)}
-        </Badge>
-
-        <BreakerBadge endpointId={endpoint.id} />
       </div>
 
       {/* 30-day usage — one quiet mono line; endpoints with no traffic
@@ -144,7 +156,7 @@ export function EndpointRow({
 /// the agent usage card.
 function UsageLine({ usage }: { usage: EndpointUsage }) {
   const { t } = useTranslation();
-  const fmt = (n: number) => n.toLocaleString();
+  const fmt = fmtInt;
   const fmtUsd = (n: number) =>
     n < 0.01 && n > 0 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
   return (

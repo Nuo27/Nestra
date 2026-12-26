@@ -561,7 +561,7 @@ pub(super) async fn dial_upstream(
                 });
             }
         };
-    let upstream_req = match build(upstream_url.clone(), upstream_key) {
+    let mut upstream_req = match build(upstream_url.clone(), upstream_key) {
         Ok(r) => r,
         Err(e) => {
             return Err(ForwardOutcome::Unreachable {
@@ -570,6 +570,17 @@ pub(super) async fn dial_upstream(
             });
         }
     };
+    // ChatGPT Business upstreams authenticate with the OAuth bearer token
+    // AND the account header — injected here at the shared choke point so
+    // every wire builder gets it without signature churn (no-op for
+    // key-based endpoints, whose account lookup is `None`).
+    if let Some(account) = crate::chatgpt_oauth::account_id_for(&route.endpoint_id) {
+        if let Ok(v) = hyper::header::HeaderValue::from_str(&account) {
+            upstream_req
+                .headers_mut()
+                .insert("chatgpt-account-id", v);
+        }
+    }
     let client = super::protocol_anthropic::shared_upstream_client().clone();
     let tuning = super::tuning::snapshot(&state.tuning);
     let upstream_resp = match tokio::time::timeout(
@@ -597,6 +608,21 @@ pub(super) async fn dial_upstream(
     };
     let status = upstream_resp.status();
     let resp_headers = upstream_resp.headers().clone();
+    // ChatGPT Business usage windows ride the `x-codex-*` response-header
+    // family on every subscription dial — snapshot them here so the quota
+    // card reads real-traffic data (the usage REST surface rejects SIWC
+    // tokens). Cheap prefix scan; no allocation for non-subscription
+    // upstreams.
+    if resp_headers
+        .keys()
+        .any(|k| k.as_str().starts_with("x-codex-"))
+    {
+        let flat: Vec<(String, String)> = resp_headers
+            .iter()
+            .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or_default().to_string()))
+            .collect();
+        crate::endpoint_quota::record_codex_rate_limit_headers(&route.endpoint_id, &flat);
+    }
     if !status.is_success() {
         // The 404-style "page not found" failures are almost always a wrong
         // dialed URL (off-direction protocol row, bad base layout) — log the

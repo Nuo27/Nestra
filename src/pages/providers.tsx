@@ -103,6 +103,8 @@ export function ProvidersPage() {
       protocols: { protocol: string; base_url: string }[];
       apiKey: string;
       quotaQuery: BuiltinKind | null;
+      loginBased?: boolean;
+      defaultModel?: string | null;
     }) => endpointCreateWithPreset(input),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: qk.endpoints() });
@@ -128,19 +130,24 @@ export function ProvidersPage() {
       }
     }
     try {
-      // Preset + key → single-step create + validate. The endpoint is
-      // created with protocols regardless; only the key may be
-      // rejected, in which case we route to the edit page to fix it.
-      if (input.apiKey && input.protocols.length > 0) {
+      // Preset + key → single-step create + validate. Login-based presets
+      // (ChatGPT Business) take the same single-step path but carry no key —
+      // the OAuth login happens on the provider page after create.
+      if ((input.apiKey || input.login_based) && input.protocols.length > 0) {
         const res: CreateWithPresetResult = await createWithKeyMut.mutateAsync({
           id: finalId,
           displayName: input.display_name,
           protocols: input.protocols,
-          apiKey: input.apiKey,
+          apiKey: input.apiKey ?? "",
           quotaQuery: input.quota_query,
+          loginBased: input.login_based,
+          defaultModel: input.default_model,
         });
         if (res.validation.ok) {
-          toast(t("providers.createdValidated"), "success");
+          toast(
+            t(input.login_based ? "providers.chatgptCreated" : "providers.createdValidated"),
+            "success",
+          );
         } else {
           toast(
             res.validation.message

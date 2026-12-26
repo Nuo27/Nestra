@@ -14,6 +14,13 @@ pub struct ProviderPreset {
     /// presets with no built-in fetcher (the user can still configure a
     /// custom extractor on the endpoint).
     pub quota_query: Option<crate::endpoint_quota::BuiltinKind>,
+    /// Login-based presets authenticate through an in-app OAuth flow instead
+    /// of a pasted API key (ChatGPT Business — see `chatgpt_oauth.rs`).
+    /// `endpoint_create_with_preset` skips key validation + storage for them
+    /// and seeds the model list from `default_model` instead of a `/models`
+    /// probe; the UI hides the key field.
+    #[serde(default)]
+    pub login_based: bool,
 }
 
 // ---- Presets ----
@@ -48,6 +55,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: Some(BuiltinKind::Minimax),
+            login_based: false,
         },
         ProviderPreset {
             // Same surfaces on the CN platform (platform.minimaxi.com) —
@@ -66,6 +74,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: Some(BuiltinKind::Minimax),
+            login_based: false,
         },
         ProviderPreset {
             id: "openrouter".into(),
@@ -89,6 +98,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: Some(BuiltinKind::Openrouter),
+            login_based: false,
         },
         ProviderPreset {
             id: "zai".into(),
@@ -109,31 +119,37 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             // on the preset means a Z.ai endpoint is queryable + keep-alive-
             // ready with no extra configuration.
             quota_query: Some(BuiltinKind::Zai),
+            login_based: false,
         },
         ProviderPreset {
-            id: "openai-comp".into(),
+            // ONE OpenAI entry, two auth paths (the dialog shows an
+            // API-key / ChatGPT-login toggle): a pasted API key validates and
+            // stores normally; the login path runs SIWC token sharing
+            // (`chatgpt_oauth.rs`, no phone gate) and seeds the model list
+            // from `default_model`. Both wire rows live on one base — the
+            // openai-comp row serves Direct binds and key validation, the
+            // response-api row lets the gateway dial Responses-class models.
+            // Quota: SIWC logins read the subscription's `x-codex-*` usage
+            // windows (OpenaiBusiness); key-based endpoints have no built-in
+            // fetcher (the dialog passes quota_query: null for them).
+            id: "openai".into(),
             display_name: "OpenAI".into(),
-            protocols: vec![ProtocolInfo {
-                protocol: "openai-comp".into(),
-                base_url: "https://api.openai.com/v1".into(),
-            }],
-            default_model: None,
-            quota_query: None,
-        },
-        ProviderPreset {
-            // OpenAI Responses API (`/v1/responses`) as a distinct endpoint —
-            // for users who want a dedicated key/billing surface for the
-            // Responses dialect. No current agent speaks the Responses wire
-            // natively, so this binds gateway-upstream only (the router dials
-            // `/v1/responses` for responses-class models via `wire_for_model`).
-            id: "openai-responses".into(),
-            display_name: "OpenAI Responses".into(),
-            protocols: vec![ProtocolInfo {
-                protocol: "response-api".into(),
-                base_url: "https://api.openai.com/v1".into(),
-            }],
-            default_model: None,
-            quota_query: None,
+            protocols: vec![
+                ProtocolInfo {
+                    protocol: "openai-comp".into(),
+                    base_url: "https://api.openai.com/v1".into(),
+                },
+                ProtocolInfo {
+                    protocol: "response-api".into(),
+                    base_url: "https://api.openai.com/v1".into(),
+                },
+            ],
+            // models.dev's openai-chatgpt subscription list is the login
+            // path's seed (same list opencode falls back to); user-editable
+            // on the provider page like any endpoint's model list.
+            default_model: Some("gpt-6.1-sol".into()),
+            quota_query: Some(BuiltinKind::OpenaiBusiness),
+            login_based: true,
         },
         ProviderPreset {
             id: "anthropic".into(),
@@ -144,6 +160,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "deepseek".into(),
@@ -160,6 +177,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "moonshot".into(),
@@ -176,6 +194,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "kimi-coding".into(),
@@ -192,6 +211,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "zhipu".into(),
@@ -208,6 +228,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "volcengine-ark".into(),
@@ -224,6 +245,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "siliconflow".into(),
@@ -240,6 +262,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "hunyuan".into(),
@@ -250,6 +273,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "stepfun".into(),
@@ -266,6 +290,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "xiaomi-mimo".into(),
@@ -282,6 +307,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "baidu-qianfan".into(),
@@ -298,6 +324,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "modelscope".into(),
@@ -314,6 +341,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "baichuan".into(),
@@ -324,6 +352,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "xai-grok".into(),
@@ -334,6 +363,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "mistral".into(),
@@ -344,6 +374,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "groq".into(),
@@ -354,6 +385,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "fireworks".into(),
@@ -364,6 +396,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "together".into(),
@@ -374,6 +407,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "cerebras".into(),
@@ -384,6 +418,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "cohere".into(),
@@ -394,6 +429,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "perplexity".into(),
@@ -404,6 +440,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "nvidia-nim".into(),
@@ -420,6 +457,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             ],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "github-models".into(),
@@ -430,6 +468,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             }],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
         ProviderPreset {
             id: "opencode-go".into(),
@@ -452,6 +491,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             // is no API-key usage endpoint. Stamped here so a Go endpoint is
             // queryable once those credentials are added.
             quota_query: Some(BuiltinKind::OpencodeGo),
+            login_based: false,
         },
         ProviderPreset {
             id: "custom".into(),
@@ -459,6 +499,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             protocols: vec![],
             default_model: None,
             quota_query: None,
+            login_based: false,
         },
     ];
     presets.sort_by(|a, b| {

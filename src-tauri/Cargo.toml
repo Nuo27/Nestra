@@ -33,6 +33,11 @@ semver = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 aes-gcm = "0.10"
 rand = "0.8"
+# ChatGPT Business login (Sign-in-with-ChatGPT): PKCE needs SHA-256, and
+# code_verifier/challenge/id_token payloads are base64url. Both are small,
+# vendored-standard crates already in the tree via tauri/rustls.
+sha2 = "0.10"
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

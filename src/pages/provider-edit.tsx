@@ -24,6 +24,8 @@ import { ErrorBanner } from "../components/feedback/ErrorBanner";
 import { Skeleton } from "../components/ui/skeleton";
 import { confirmDialog } from "../components/controls/ConfirmDialog";
 import { extractError } from "../ipc/errors";
+import { quotaRefreshGet } from "../ipc";
+import { isLoginBased } from "../lib/quota";
 import { qk } from "../lib/queries";
 import { useUI } from "../stores/ui";
 import {
@@ -36,6 +38,7 @@ import {
 } from "../lib/providerForm";
 import { NameField } from "../components/providers/NameField";
 import { ProtocolsCard } from "../components/providers/ProtocolsCard";
+import { ChatgptLoginFields } from "../components/controls/ChatgptLoginFields";
 import { ProviderKeyCard } from "../components/providers/ProviderKeyCard";
 import { ProviderModelsCard } from "../components/providers/ProviderModelsCard";
 import { ProviderAdvancedEnvCard } from "../components/providers/ProviderAdvancedEnvCard";
@@ -49,6 +52,11 @@ export function ProviderEditPage({ id }: { id: string }) {
     queryKey: qk.endpoint(id),
     queryFn: () => endpointGet(id),
   });
+  // Login-based marker (ChatGPT login instead of an API key) — hooks stay
+  // above every early return: the loading skeleton must not change the
+  // hook order between renders.
+  const cfgQ = useQuery({ queryKey: qk.quotaRefresh(), queryFn: quotaRefreshGet });
+  const loginBased = isLoginBased(cfgQ.data?.endpoints[id]);
 
   const [form, setForm] = useState<FormState | null>(null);
   const [formSnapshot, setFormSnapshot] = useState<{
@@ -212,7 +220,7 @@ export function ProviderEditPage({ id }: { id: string }) {
         title={form.display_name || data.id}
         subtitle={<SectionLabel inline>{t("common.edit")}</SectionLabel>}
         sticky
-        subBar={<EditAnchors />}
+        subBar={<EditAnchors loginBased={loginBased} />}
         action={
           <>
             <Button variant="ghost" size="sm" onClick={goBack} disabled={saveMut.isPending}>{t("common.cancel")}</Button>
@@ -245,13 +253,22 @@ export function ProviderEditPage({ id }: { id: string }) {
           onPatch={(patch) => setForm({ ...form, ...patch })}
         />
       </section>
-      <section id="pe-key" className="scroll-mt-28">
-        <ProviderKeyCard
-          endpoint={data}
-          form={form}
-          onPatch={(patch) => setForm({ ...form, ...patch })}
-        />
-      </section>
+      {!loginBased && (
+        <section id="pe-key" className="scroll-mt-28">
+          <ProviderKeyCard
+            endpoint={data}
+            form={form}
+            onPatch={(patch) => setForm({ ...form, ...patch })}
+          />
+        </section>
+      )}
+      {loginBased && (
+        <section id="pe-chatgpt" className="scroll-mt-28">
+          <Card title={t("providerEdit.chatgptTitle")}>
+            <ChatgptLoginFields endpointId={data.id} />
+          </Card>
+        </section>
+      )}
       <section id="pe-models" className="scroll-mt-28">
         <ProviderModelsCard
           endpoint={data}
@@ -305,12 +322,15 @@ export function ProviderEditPage({ id }: { id: string }) {
 /// In-page section anchors (the sticky header's second row). Plain `<a>`s —
 /// smooth-scroll + `scroll-mt` on the target sections keeps them clear of the
 /// sticky bar.
-function EditAnchors() {
+function EditAnchors({ loginBased }: { loginBased: boolean }) {
   const { t } = useTranslation();
   const anchors: { id: string; label: string }[] = [
     { id: "pe-name", label: t("providerEdit.anchorName") },
     { id: "pe-protocols", label: t("providerEdit.anchorProtocols") },
     { id: "pe-key", label: t("providerEdit.anchorKey") },
+    ...(loginBased
+      ? [{ id: "pe-chatgpt", label: t("providerEdit.anchorChatgpt") }]
+      : []),
     { id: "pe-models", label: t("providerEdit.anchorModels") },
     { id: "pe-env", label: t("providerEdit.anchorEnv") },
     { id: "pe-preview", label: t("providerEdit.anchorPreview") },
@@ -325,9 +345,10 @@ function EditAnchors() {
           onClick={(e) => {
             e.preventDefault();
             // Keep the URL hash in sync so back/refresh/deep-links still work
-            // alongside the smooth scroll.
+            // alongside the scroll. No `behavior: "smooth"`: that JS option
+            // overrides the global reduced-motion rule.
             history.replaceState(null, "", `#${a.id}`);
-            document.getElementById(a.id)?.scrollIntoView({ behavior: "smooth" });
+            document.getElementById(a.id)?.scrollIntoView();
           }}
           className="font-mono text-2xs text-subtle transition-[color] duration-fast hover:text-accent"
         >

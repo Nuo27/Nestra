@@ -30,6 +30,7 @@ export const qk = {
   agentConfig: (agentId: string) => ["agent-config", agentId] as const,
   quotaRefresh: () => ["quota-refresh"] as const,
   opencodeCreds: (endpointId: string) => ["opencode-creds", endpointId] as const,
+  chatgptLogin: (endpointId: string) => ["chatgpt-login", endpointId] as const,
   keepalivePreview: (endpointId: string) => ["keepalive-preview", endpointId] as const,
   keepaliveStatus: (endpointId: string) => ["keepalive-status", endpointId] as const,
   settings: () => ["settings"] as const,
