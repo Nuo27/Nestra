@@ -71,6 +71,26 @@ fn apply_writes_provider_entry_and_preserves_rest() {
 }
 
 #[test]
+fn anthropic_shaped_models_list_every_available_model() {
+    // Real parse_models output for an Anthropic-protocol binding: tier slots
+    // (empty here → default) + the full available list. Direct mode writes
+    // ALL of them into config.json and the runtime store — not just default.
+    let mut c = ctx();
+    c.models = ModelsConfig::Anthropic {
+        default: "GLM-5.3".into(),
+        haiku: "GLM-5.3".into(),
+        sonnet: "GLM-5.3".into(),
+        opus: "GLM-5.3".into(),
+        available: vec!["GLM-5.3".into(), "GLM-5.2".into(), "GLM-4.7".into()],
+    };
+    let written = apply_to_fixture(&c);
+    let models = written["provider"]["nestra-zai"]["models"].as_object().unwrap();
+    for id in ["GLM-5.3", "GLM-5.2", "GLM-4.7"] {
+        assert!(models.contains_key(id), "missing model {id}");
+    }
+}
+
+#[test]
 fn apply_uses_abilities_limits_when_known() {
     let mut c = ctx();
     let mut m = HashMap::new();

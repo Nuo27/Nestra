@@ -195,6 +195,7 @@ fn parse_models(kind: ProviderKind, json: Option<&str>) -> Option<ModelsConfig> 
             haiku: pick_tier("haiku"),
             sonnet: pick_tier("sonnet"),
             opus: pick_tier("opus"),
+            available,
         }),
         _ => Some(ModelsConfig::Openai {
             default: default_str,
@@ -447,7 +448,8 @@ fn build_switch_context(
 /// A tier whose model is OpenAI-only falls back to the default; a default
 /// that is OpenAI-only is a hard error so the user picks an
 /// Anthropic-capable model instead of shipping a config that fails on
-/// first use. OpenAI-protocol binds keep the full list.
+/// first use. OpenAI-only models are dropped from the available list.
+/// OpenAI-protocol binds keep the full list.
 fn filter_models_for_anthropic(
     models: crate::config_writer::ModelsConfig,
     abilities: &std::collections::HashMap<String, crate::model_abilities::ModelAbilities>,
@@ -459,7 +461,7 @@ fn filter_models_for_anthropic(
         )
     };
     match models {
-        crate::config_writer::ModelsConfig::Anthropic { default, haiku, sonnet, opus } => {
+        crate::config_writer::ModelsConfig::Anthropic { default, haiku, sonnet, opus, available } => {
             if anthropic_only(&default) {
                 return Err(AppError::Validation(format!(
                     "model '{default}' does not support the Anthropic protocol on this endpoint — pick a model that does on the Providers page"
@@ -467,11 +469,16 @@ fn filter_models_for_anthropic(
             }
             let fallback = |m: String| if anthropic_only(&m) { default.clone() } else { m };
             let (haiku, sonnet, opus) = (fallback(haiku), fallback(sonnet), fallback(opus));
+            let available = available
+                .into_iter()
+                .filter(|m| !anthropic_only(m))
+                .collect();
             Ok(crate::config_writer::ModelsConfig::Anthropic {
                 default,
                 haiku,
                 sonnet,
                 opus,
+                available,
             })
         }
         other => Ok(other),

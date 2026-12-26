@@ -30,6 +30,7 @@ fn switch_context_debug_redacts_api_key() {
             haiku: "glm-4.7-air".into(),
             sonnet: "glm-4.7".into(),
             opus: "glm-4.7-plus".into(),
+            available: Vec::new(),
         },
         advanced_env: Default::default(),
         model_abilities: Default::default(),

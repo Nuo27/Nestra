@@ -62,13 +62,16 @@ impl ProviderKind {
 /// Model selection carried by a Provider, shape depends on protocol.
 #[derive(Debug, Clone)]
 pub enum ModelsConfig {
-    /// anthropic-protocol: three Claude Code tiers, each a model id.
-    /// Tiers may repeat (e.g. sonnet == opus).
+    /// anthropic-protocol: three Claude Code tier slots + the full available
+    /// list. Tiers may repeat (e.g. sonnet == opus); `available` is every
+    /// other model the endpoint serves — Direct-mode writers list all of
+    /// them (the default is only a pointer / tier slot).
     Anthropic {
         default: String,
         haiku: String,
         sonnet: String,
         opus: String,
+        available: Vec<String>,
     },
     /// openai / custom: one default + the curated available list.
     Openai {
@@ -99,8 +102,11 @@ impl ModelsConfig {
             }
         };
         match self {
-            ModelsConfig::Anthropic { default, haiku, sonnet, opus } => {
+            ModelsConfig::Anthropic { default, haiku, sonnet, opus, available } => {
                 for id in [default.as_str(), haiku.as_str(), sonnet.as_str(), opus.as_str()] {
+                    push(&mut out, id);
+                }
+                for id in available {
                     push(&mut out, id);
                 }
             }

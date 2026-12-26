@@ -90,14 +90,24 @@ fn filter_models_for_anthropic_keeps_matching_and_filters_openai_only() {
         haiku: "grok-4.5".into(),     // openai-only → falls back to default
         sonnet: "legacy".into(),      // unknown api → kept
         opus: "claude-sonnet".into(), // anthropic → kept
+        available: vec![
+            "grok-4.5".into(),        // openai-only → dropped
+            "claude-sonnet".into(),   // anthropic → kept
+            "legacy".into(),          // unknown api → kept
+        ],
     };
     let filtered = filter_models_for_anthropic(models, &abilities).unwrap();
     match filtered {
-        crate::config_writer::ModelsConfig::Anthropic { default, haiku, sonnet, opus } => {
+        crate::config_writer::ModelsConfig::Anthropic { default, haiku, sonnet, opus, available } => {
             assert_eq!(default, "mystery-model");
             assert_eq!(haiku, "mystery-model", "openai-only tier falls back to default");
             assert_eq!(sonnet, "legacy");
             assert_eq!(opus, "claude-sonnet");
+            assert_eq!(
+                available,
+                vec!["claude-sonnet".to_string(), "legacy".to_string()],
+                "openai-only models are dropped from the available list"
+            );
         }
         other => panic!("expected Anthropic config, got {other:?}"),
     }
@@ -112,6 +122,7 @@ fn filter_models_for_anthropic_rejects_openai_only_default() {
         haiku: "grok-4.5".into(),
         sonnet: "grok-4.5".into(),
         opus: "grok-4.5".into(),
+        available: Vec::new(),
     };
     assert!(filter_models_for_anthropic(models, &abilities).is_err());
 }
@@ -170,6 +181,7 @@ fn filter_models_for_openai_passes_anthropic_config_through() {
         haiku: "claude-sonnet".into(),
         sonnet: "claude-sonnet".into(),
         opus: "claude-sonnet".into(),
+        available: Vec::new(),
     };
     // Anthropic-shaped configs are not the openai filter's concern.
     assert!(filter_models_for_openai(models, &abilities).is_ok());

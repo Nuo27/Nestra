@@ -181,6 +181,7 @@ fn model_ids_from(kind: ProviderKind, models_json: Option<&str>) -> Vec<String> 
                 haiku: pick("haiku"),
                 sonnet: pick("sonnet"),
                 opus: pick("opus"),
+                available,
             }
         }
         _ => ModelsConfig::Openai {
@@ -188,22 +189,10 @@ fn model_ids_from(kind: ProviderKind, models_json: Option<&str>) -> Vec<String> 
             available,
         },
     };
-    let mut ids = cfg.ids();
-    // Real Anthropic-shape providers (and dual-protocol gateways like
-    // opencode-go, whose anthropic row carries an `available` list) serve
-    // more than the tier slots. Index the full `available` set too, or the
-    // catalog only knows default+tiers and capability routing can never
-    // pick the rest. Empty strings are dropped (a garbage `""` id would
-    // otherwise land as a `model_id=""` catalog row).
-    if let Some(arr) = v.get("available").and_then(|a| a.as_array()) {
-        for m in arr.iter().filter_map(|x| x.as_str()).filter(|s| !s.is_empty()) {
-            if !ids.iter().any(|i| i == m) {
-                ids.push(m.to_string());
-            }
-        }
-    }
-    ids.retain(|i| !i.is_empty());
-    ids
+    // Anthropic ids() covers tiers AND the `available` list (real
+    // Anthropic-shape providers serve more than the tier slots), so the
+    // deduped, order-preserving list is the catalog's model set.
+    cfg.ids()
 }
 
 /// Infer the endpoint's primary protocol from its `endpoint_protocol` rows.

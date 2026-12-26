@@ -41,6 +41,7 @@ fn ctx_anthropic() -> SwitchContext {
             haiku: "MiniMax-M3-haiku".into(),
             sonnet: "MiniMax-M3".into(),
             opus: "MiniMax-M3".into(),
+            available: Vec::new(),
         },
         advanced_env: Default::default(),
         model_abilities: Default::default(),
@@ -94,6 +95,7 @@ fn models_array_dedupes_anthropic_tiers() {
         haiku: "MiniMax-M2.7".into(),
         sonnet: "MiniMax-M3".into(),
         opus: "MiniMax-M3".into(),
+        available: Vec::new(),
     };
     let arr = models_array(&cfg, &Default::default());
     let ids: Vec<&str> = arr
@@ -103,6 +105,26 @@ fn models_array_dedupes_anthropic_tiers() {
         .filter_map(|m| m["id"].as_str())
         .collect();
     assert_eq!(ids, vec!["MiniMax-M3", "MiniMax-M2.7"]);
+}
+
+#[test]
+fn models_array_lists_every_available_model() {
+    // Direct mode exposes the full endpoint catalog, not just default+tiers.
+    let cfg = ModelsConfig::Anthropic {
+        default: "glm-4.7".into(),
+        haiku: "glm-4.7".into(),
+        sonnet: "glm-4.7".into(),
+        opus: "glm-4.7".into(),
+        available: vec!["glm-4.7".into(), "glm-5.1".into(), "glm-5.2".into()],
+    };
+    let arr = models_array(&cfg, &Default::default());
+    let ids: Vec<&str> = arr
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    assert_eq!(ids, vec!["glm-4.7", "glm-5.1", "glm-5.2"]);
 }
 
 #[test]

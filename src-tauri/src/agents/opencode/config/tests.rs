@@ -210,15 +210,19 @@ fn anthropic_uses_anthropic_npm_and_three_models() {
         haiku: "claude-haiku".into(),
         sonnet: "claude-sonnet".into(),
         opus: "claude-opus".into(),
+        available: vec!["glm-4.7".into(), "glm-5.2".into()],
     };
     OpenCode.apply(&cfg, &ctx).unwrap();
     let written: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
     let block = &written["provider"]["nestra-anthropic"];
     assert_eq!(block["npm"], "@ai-sdk/anthropic");
-    assert!(block["models"].as_object().unwrap().contains_key("claude-haiku"));
-    assert!(block["models"].as_object().unwrap().contains_key("claude-sonnet"));
-    assert!(block["models"].as_object().unwrap().contains_key("claude-opus"));
+    // Tiers AND the full available list — Direct mode exposes every model
+    // the endpoint serves, not just the tier slots.
+    let models = block["models"].as_object().unwrap();
+    for id in ["claude-default", "claude-haiku", "claude-sonnet", "claude-opus", "glm-4.7", "glm-5.2"] {
+        assert!(models.contains_key(id), "missing model {id}");
+    }
 }
 
 #[test]
@@ -245,6 +249,7 @@ fn ctx_anthropic() -> SwitchContext {
             haiku: "MiniMax-M3-haiku".into(),
             sonnet: "MiniMax-M3".into(),
             opus: "MiniMax-M3".into(),
+            available: Vec::new(),
         },
         advanced_env: Default::default(),
         model_abilities: Default::default(),

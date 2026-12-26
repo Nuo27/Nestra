@@ -62,6 +62,7 @@ fn ctx(token: &str) -> SwitchContext {
             haiku: "claude-3-haiku".into(),
             sonnet: "claude-3-sonnet".into(),
             opus: "claude-3-opus".into(),
+            available: Vec::new(),
         },
         advanced_env: Default::default(),
         model_abilities: Default::default(),

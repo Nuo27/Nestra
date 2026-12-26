@@ -266,26 +266,10 @@ fn models_array(
     m: &ModelsConfig,
     abilities: &std::collections::HashMap<String, crate::model_abilities::ModelAbilities>,
 ) -> serde_json::Value {
-    let ids: Vec<String> = match m {
-        ModelsConfig::Anthropic { default, haiku, sonnet, opus, .. } => {
-            // Default first, then non-empty tiers that differ from it —
-            // tiers that fall back to default would otherwise duplicate rows.
-            let mut v = vec![default.clone()];
-            for tier in [haiku, sonnet, opus] {
-                if !tier.is_empty() && tier != default {
-                    v.push(tier.clone());
-                }
-            }
-            v
-        }
-        ModelsConfig::Openai { default, available } => {
-            if available.is_empty() {
-                vec![default.clone()]
-            } else {
-                available.clone()
-            }
-        }
-    };
+    // default first, then tiers, then the rest of the available list —
+    // ids() dedupes (a tier that falls back to default would otherwise
+    // duplicate rows) and drops empty ids.
+    let ids: Vec<String> = m.ids();
     let arr: Vec<serde_json::Value> = ids
         .into_iter()
         .map(|id| {

@@ -5,11 +5,14 @@ fn parse_models_tier_fallback_to_default() {
     let json = r#"{"default":"gpt-4o","available":["gpt-4o","gpt-3.5"],"haiku":"","sonnet":"","opus":""}"#;
     let m = parse_models(crate::config_writer::ProviderKind::Anthropic, Some(json)).unwrap();
     match m {
-        ModelsConfig::Anthropic { default, haiku, sonnet, opus } => {
+        ModelsConfig::Anthropic { default, haiku, sonnet, opus, available } => {
             assert_eq!(default, "gpt-4o");
             assert_eq!(haiku, "gpt-4o");
             assert_eq!(sonnet, "gpt-4o");
             assert_eq!(opus, "gpt-4o");
+            // The available list rides along so Direct writers can list
+            // every model, not just the tier slots.
+            assert_eq!(available, vec!["gpt-4o", "gpt-3.5"]);
         }
         _ => panic!("expected Anthropic variant"),
     }
@@ -20,10 +23,11 @@ fn parse_models_preserves_explicit_tier_picks() {
     let json = r#"{"default":"gpt-4o","haiku":"haiku-x","sonnet":"sonnet-x","opus":"opus-x"}"#;
     let m = parse_models(crate::config_writer::ProviderKind::Anthropic, Some(json)).unwrap();
     match m {
-        ModelsConfig::Anthropic { haiku, sonnet, opus, .. } => {
+        ModelsConfig::Anthropic { haiku, sonnet, opus, available, .. } => {
             assert_eq!(haiku, "haiku-x");
             assert_eq!(sonnet, "sonnet-x");
             assert_eq!(opus, "opus-x");
+            assert!(available.is_empty());
         }
         _ => panic!(),
     }

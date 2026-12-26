@@ -28,6 +28,7 @@ fn ctx() -> SwitchContext {
             haiku: "claude-haiku".into(),
             sonnet: "claude-sonnet".into(),
             opus: "claude-opus".into(),
+            available: Vec::new(),
         },
         advanced_env: {
             let mut m = serde_json::Map::new();
@@ -160,6 +161,7 @@ fn apply_does_not_double_append_when_id_already_carries_marker() {
         haiku: "claude-haiku".into(),
         sonnet: "claude-sonnet[1M]".into(),
         opus: "claude-opus".into(),
+        available: Vec::new(),
     };
     c.model_abilities = abilities_with_context("claude-default[1m]", 1_000_000)
         .into_iter()

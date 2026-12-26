@@ -292,27 +292,11 @@ fn models_map(
         }
         serde_json::Value::Object(entry)
     };
-    match m {
-        ModelsConfig::Anthropic { default, haiku, sonnet, opus, .. } => {
-            // The top-level `model` pointer is `nestra-<id>/<default>` —
-            // the DEFAULT must exist in the map or OpenCode points at a
-            // nonexistent model (tiers may repeat; dedupe by key).
-            for id in [default.as_str(), haiku.as_str(), sonnet.as_str(), opus.as_str()] {
-                if !map.contains_key(id) {
-                    map.insert(id.into(), build_entry(id));
-                }
-            }
-        }
-        ModelsConfig::Openai { default, available } => {
-            let ids: Vec<&str> = if available.is_empty() {
-                vec![default.as_str()]
-            } else {
-                available.iter().map(String::as_str).collect()
-            };
-            for id in ids {
-                map.insert(id.into(), build_entry(id));
-            }
-        }
+    // default first (the top-level `model` pointer targets it, so it
+    // MUST exist in the map), then tiers, then the rest of the available
+    // list — ids() dedupes and drops empty ids.
+    for id in m.ids() {
+        map.insert(id.clone(), build_entry(&id));
     }
     serde_json::Value::Object(map)
 }
