@@ -52,7 +52,7 @@ export function Badge({
   return (
     <span
       title={title}
-      className={`inline-flex items-center gap-1 px-0.5 text-[11px] font-medium leading-[1.4] whitespace-nowrap ${TONE[tone][variant]}${className ? ` ${className}` : ""}`}
+      className={`inline-flex items-center gap-1 px-0.5 text-xs font-medium whitespace-nowrap ${TONE[tone][variant]}${className ? ` ${className}` : ""}`}
     >
       {children}
     </span>

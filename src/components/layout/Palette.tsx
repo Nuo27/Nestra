@@ -1,30 +1,42 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import { paletteSearch, type PaletteItem } from "../../ipc";
 import { useGuard } from "../../lib/guard";
 import { useUI } from "../../stores/ui";
+import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { SectionLabel } from "./PageHeader";
 import { NAV_ALL } from "./nav";
 
+/// ⌘K command palette. A modal `Dialog` (focus trap, Escape, focus return,
+/// inert page behind the scrim) presenting a combobox over a listbox.
 export function Palette() {
   const { t } = useTranslation();
-  const { paletteQuery, setPaletteQuery, closePalette } = useUI();
+  const { paletteOpen, paletteQuery, setPaletteQuery, closePalette } = useUI();
   const [items, setItems] = useState<PaletteItem[]>([]);
   const [failed, setFailed] = useState(false);
   const [active, setActive] = useState(0);
   const navigate = useNavigate();
   const guard = useGuard();
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const optionId = (i: number) => `${listId}-${i}`;
 
   // WebView2 does not reliably honor `autoFocus` on a freshly mounted node;
   // without focus the user's typing goes nowhere. Explicitly grab it.
   useEffect(() => {
+    if (!paletteOpen) return;
     const id = setTimeout(() => inputRef.current?.focus(), 0);
     return () => clearTimeout(id);
-  }, []);
+  }, [paletteOpen]);
+
+  // A fresh open always starts on the first row.
+  useEffect(() => {
+    if (paletteOpen) setActive(0);
+  }, [paletteOpen]);
 
   // Debounced search. `cancellableInvoke` handles the generation guard so a
   // late-resolving older response (or an unmount) can never overwrite a newer
@@ -33,12 +45,12 @@ export function Palette() {
   // IPC failure that's still the current generation surfaces as "search
   // failed" so the user isn't left staring at "no matches" with no clue.
   useEffect(() => {
+    if (!paletteOpen) return;
     const id = setTimeout(async () => {
       const g = guard.start();
       try {
         const value = await paletteSearch(paletteQuery);
         if (!guard.isCurrent(g)) return;
-        console.debug("[palette]", { query: paletteQuery, count: value.length });
         setItems(value);
         setFailed(false);
         setActive(0);
@@ -48,7 +60,7 @@ export function Palette() {
       }
     }, 60);
     return () => clearTimeout(id);
-  }, [paletteQuery, guard]);
+  }, [paletteQuery, paletteOpen, guard]);
 
   // Nav entries are synthesized from the shared nav source (same list the
   // rail renders) — translated here, filtered client-side alongside the
@@ -81,7 +93,16 @@ export function Palette() {
     return rows;
   }, [navItems, items]);
 
+  // Keep the highlighted row inside the scroll viewport as arrows move past
+  // the visible edge.
   useEffect(() => {
+    listRef.current
+      ?.querySelector('[data-active="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, [active, flat.length]);
+
+  useEffect(() => {
+    if (!paletteOpen) return;
     function onKey(e: KeyboardEvent) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -107,22 +128,29 @@ export function Palette() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [flat, active, navigate, closePalette]);
+  }, [paletteOpen, flat, active, navigate, closePalette]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] surface-scrim animate-in fade-in-0 duration-fast"
-      onClick={closePalette}
-    >
-      <div
-        className="w-[560px] max-w-[calc(100vw-2rem)] overflow-hidden border border-border bg-overlay animate-in fade-in-0 zoom-in-95 slide-in-from-top-4 duration-fast"
-        onClick={(e) => e.stopPropagation()}
+    <Dialog open={paletteOpen} onOpenChange={(open) => !open && closePalette()}>
+      <DialogContent
+        size="lg"
+        anchor="top"
+        hideClose
+        aria-describedby={undefined}
+        className="w-[560px] max-w-[calc(100vw-2rem)] overflow-hidden bg-overlay p-0"
       >
+        <DialogTitle className="sr-only">{t("palette.title")}</DialogTitle>
         <div className="border-b border-border px-3.5">
           <Input
             ref={inputRef}
             autoFocus
             size="md"
+            role="combobox"
+            aria-expanded={paletteOpen}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={flat[active] ? optionId(active) : undefined}
+            spellCheck={false}
             value={paletteQuery}
             onChange={(e) => setPaletteQuery(e.target.value)}
             placeholder={t("palette.placeholder")}
@@ -131,9 +159,11 @@ export function Palette() {
           />
         </div>
         <div
-          className="max-h-[60vh] overflow-auto scroll py-1.5"
+          ref={listRef}
+          id={listId}
           role="listbox"
           aria-label={t("palette.placeholder")}
+          className="max-h-[60vh] overflow-auto scroll py-1.5"
         >
           {flat.length === 0 && (
             <div className="px-3.5 py-3 text-sm text-subtle">
@@ -145,16 +175,18 @@ export function Palette() {
             const showHeader = row.section !== prevSection;
             const isActive = i === active;
             return (
-              <div key={`${row.section}-${i}`}>
+              <div key={`${row.section}-${i}`} role="presentation">
                 {showHeader && (
-                  <SectionLabel className="px-3.5 pt-2 pb-1">
+                  <SectionLabel aria-hidden="true" className="px-3.5 pt-2 pb-1">
                     {labelFor(row.section)}
                   </SectionLabel>
                 )}
                 <button
                   type="button"
+                  id={optionId(i)}
                   role="option"
                   aria-selected={isActive}
+                  tabIndex={-1}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => {
                     navigate({ to: row.item.target });
@@ -186,8 +218,8 @@ export function Palette() {
             );
           })}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

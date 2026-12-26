@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AgentKindBadge } from "./AgentKindBadge";
 import {
@@ -134,23 +134,10 @@ export function AgentCard({ agent, endpoints }: { agent: AgentInfo; endpoints: E
   return (
     <div
       onClick={onCardClick}
-      // Keyboard parity for the whole-card affordance (it replaced a focusable
-      // button, so it must stay reachable by keyboard + announce as a link).
-      role={cardClickable ? "link" : undefined}
-      tabIndex={cardClickable ? 0 : undefined}
-      aria-label={cardClickable ? t("agents.openCardTip") : undefined}
-      onKeyDown={
-        cardClickable
-          ? (e: React.KeyboardEvent) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                openDetail();
-              }
-            }
-          : undefined
-      }
+      // Keyboard users reach the cockpit through the name link in the
+      // status banner; the card itself is a mouse-only shortcut so its inner
+      // controls (switch, buttons) are never nested inside a link role.
       className={cardClickable ? "cursor-pointer" : undefined}
-      title={cardClickable ? t("agents.openCardTip") : undefined}
     >
       <Card
         padding="none"
@@ -339,7 +326,14 @@ function AgentStatusBanner({
       />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="text-md font-medium">{displayName}</span>
+          <Link
+            to="/agents/$id"
+            params={{ id: agentId }}
+            title={t("agents.openCardTip")}
+            className="truncate text-md font-medium hover:text-accent focus-visible:shadow-focus"
+          >
+            {displayName}
+          </Link>
           <AgentKindBadge id={agentId} />
           <span className="text-xs text-muted tabular">{statusLabel}</span>
         </div>

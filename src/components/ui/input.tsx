@@ -1,4 +1,5 @@
 import * as React from "react"
+import { FieldContext } from "./fieldContext"
 
 type Size = "sm" | "md"
 
@@ -22,15 +23,19 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     { className, type, size = "md", error, prefix, suffix, disabled, ...props },
     ref,
   ) => {
+    const field = React.useContext(FieldContext)
     if (!prefix && !suffix) {
       return (
         <input
           type={type}
           ref={ref}
           disabled={disabled}
+          aria-labelledby={field?.labelId}
+          aria-describedby={field?.describedBy}
+          aria-invalid={error || undefined}
           className={`surface-field flex w-full ${SIZE_CLASS[size]} ${
             error ? "!border-danger" : ""
-          } text-fg transition-[border-color,box-shadow] duration-fast placeholder:text-subtle hover:border-border-strong focus-visible:outline-none focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-50 file:border-0 file:bg-transparent file:text-sm file:font-medium file:disabled:opacity-50${
+          } text-fg transition-[border-color,box-shadow] duration-fast placeholder:text-subtle hover:border-border-strong focus-visible:outline-none focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-40 file:border-0 file:bg-transparent file:text-sm file:font-medium file:disabled:opacity-50${
             className ? ` ${className}` : ""
           }`}
           {...props}
@@ -57,6 +62,9 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           type={type}
           ref={ref}
           disabled={disabled}
+          aria-labelledby={field?.labelId}
+          aria-describedby={field?.describedBy}
+          aria-invalid={error || undefined}
           className="min-w-0 flex-1 bg-transparent border-0 outline-none placeholder:text-subtle disabled:cursor-not-allowed"
           {...props}
         />

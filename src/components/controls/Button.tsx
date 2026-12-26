@@ -20,10 +20,11 @@ const VARIANT_CLASS: Record<Variant, string> = {
   primary: "surface-action hover:brightness-110 font-medium",
   secondary:
     "surface-outline hover:bg-raised hover:border-accent-border font-medium",
-  // Text tier — bracket-as-state.
-  ghost: "brackets-state text-muted hover:text-fg",
-  subtle: "brackets-state text-subtle hover:text-muted",
-  danger: "brackets-state text-danger hover:brightness-110",
+  // Text tier — bracket-as-state. Press feedback is a colour step (a
+  // brightness filter is invisible on coloured text).
+  ghost: "brackets-state text-muted hover:text-fg active:text-accent",
+  subtle: "brackets-state text-subtle hover:text-muted active:text-accent",
+  danger: "brackets-state text-danger hover:brightness-110 active:text-accent",
 }
 
 /// Variants that render as a solid box (real hit-target, surface fill).

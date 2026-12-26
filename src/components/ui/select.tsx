@@ -3,6 +3,7 @@
 import * as React from "react"
 import * as SelectPrimitive from "@radix-ui/react-select"
 import { Check, ChevronDown } from "lucide-react"
+import { FieldContext } from "./fieldContext"
 
 const Select = SelectPrimitive.Root
 const SelectValue = SelectPrimitive.Value
@@ -16,10 +17,14 @@ const SelectTrigger = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger> & {
     size?: Size
   }
->(({ className, children, size = "md", ...props }, ref) => (
+>(({ className, children, size = "md", ...props }, ref) => {
+  const field = React.useContext(FieldContext)
+  return (
   <SelectPrimitive.Trigger
     ref={ref}
-    className={`surface-field flex ${SIZE_H[size]} w-full items-center justify-between gap-2 whitespace-nowrap px-2.5 text-sm text-fg transition-[border-color,box-shadow] duration-fast focus-visible:outline-none focus-visible:shadow-focus hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1 [&_[data-icon]]:size-3.5 [&_[data-icon]]:text-subtle [&_[data-placeholder]]:text-subtle${className ? ` ${className}` : ""}`}
+    aria-labelledby={field?.labelId}
+    aria-describedby={field?.describedBy}
+    className={`surface-field flex ${SIZE_H[size]} w-full items-center justify-between gap-2 whitespace-nowrap px-2.5 text-sm text-fg transition-[border-color,box-shadow] duration-fast focus-visible:outline-none focus-visible:shadow-focus hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-40 [&>span]:line-clamp-1 [&_[data-icon]]:size-3.5 [&_[data-icon]]:text-subtle [&_[data-placeholder]]:text-subtle${className ? ` ${className}` : ""}`}
     {...props}
   >
     {children}
@@ -27,7 +32,8 @@ const SelectTrigger = React.forwardRef<
       <ChevronDown data-icon className="shrink-0" />
     </SelectPrimitive.Icon>
   </SelectPrimitive.Trigger>
-))
+  )
+})
 SelectTrigger.displayName = SelectPrimitive.Trigger.displayName
 
 const SelectContent = React.forwardRef<

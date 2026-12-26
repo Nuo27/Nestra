@@ -104,12 +104,19 @@ export function SectionLabel({
   children,
   className,
   inline = false,
+  hidden = false,
 }: {
   children: ReactNode
   className?: string
   /** Render as a `<span>` instead of a `<div>` for inline label usages. */
   inline?: boolean
+  /** Hide from assistive tech (decorative dividers inside a listbox, etc.). */
+  hidden?: boolean
 }) {
   const cls = `text-2xs font-semibold uppercase tracking-[0.08em] text-subtle${className ? ` ${className}` : ""}`
-  return inline ? <span className={cls}>{children}</span> : <div className={cls}>{children}</div>
+  return inline ? (
+    <span className={cls} aria-hidden={hidden || undefined}>{children}</span>
+  ) : (
+    <div className={cls} aria-hidden={hidden || undefined}>{children}</div>
+  )
 }

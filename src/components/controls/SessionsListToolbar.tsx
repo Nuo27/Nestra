@@ -61,7 +61,7 @@ export function SessionsListToolbar({
     <div className="border-b border-border px-3 py-2">
       <div className="flex items-center justify-between">
         <div className="flex items-baseline gap-2">
-          <div className="text-md font-medium tracking-[-0.01em]">{t("sessions.title")}</div>
+          <h1 className="text-xl font-semibold tracking-[-0.01em]">{t("sessions.title")}</h1>
           <SyncIndicator query={listQuery} className="hidden xl:inline-flex" />
         </div>
         <Button

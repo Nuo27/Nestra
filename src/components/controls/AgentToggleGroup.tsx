@@ -162,7 +162,7 @@ export function AgentStateGroup({
 }) {
   const { t } = useTranslation()
   const pad = size === "sm" ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-sm"
-  const dot = size === "sm" ? "text-[10px]" : "text-xs"
+  const dot = size === "sm" ? "text-2xs" : "text-xs"
   return (
     <div
       role="group"

@@ -10,7 +10,7 @@ export function Kbd({
 }) {
   return (
     <kbd
-      className={`inline-flex items-center justify-center px-0.5 text-[10px] font-medium text-muted tabular ${className ?? ""}`}
+      className={`inline-flex items-center justify-center px-0.5 text-2xs font-medium text-muted tabular ${className ?? ""}`}
     >
       {children}
     </kbd>

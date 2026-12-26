@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react"
+import { FieldContext } from "../ui/fieldContext"
 
 /// Stacked label + control + hint. The single form-field wrapper — replaces
 /// the ad-hoc `<label className="block"><span className="text-xs text-subtle">…`
@@ -18,14 +19,18 @@ export function Field({
 }) {
   // `<div>` not `<label>`: a label wrapper is invalid HTML around children
   // like Tabs or div-wrapped Input+Button clusters, and the implicit
-  // label association only covers a single form control anyway. Error
-  // and hint carry ids so callers can wire `aria-describedby` on the input.
+  // label association only covers a single form control anyway. The label
+  // and the hint/error ids are published through `FieldContext` instead.
+  const labelId = useId()
   const hintId = useId()
   const errorId = useId()
   return (
+    <FieldContext.Provider
+      value={{ labelId, describedBy: error ? errorId : hint ? hintId : undefined }}
+    >
     <div className="block">
       <div className="flex items-center gap-1 text-xs font-medium text-muted mb-1.5">
-        <span id={hintId}>{label}</span>
+        <span id={labelId}>{label}</span>
         {required && (
           <span className="text-danger" aria-hidden="true">
             *
@@ -47,6 +52,7 @@ export function Field({
         </div>
       ) : null}
     </div>
+    </FieldContext.Provider>
   )
 }
 

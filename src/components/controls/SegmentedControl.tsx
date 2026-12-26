@@ -76,6 +76,21 @@ export function SegmentedControl<T extends string>({
     }
   }, [value, items])
 
+  // WAI-ARIA radiogroup keys: arrows move selection (auto-activate, like
+  // Tabs) to the next enabled item and wrap around.
+  const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return
+    e.preventDefault()
+    const dir = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1
+    for (let step = 1; step <= items.length; step++) {
+      const next = items[(idx + dir * step + items.length) % items.length]
+      if (next.disabled) continue
+      onChange(next.value)
+      itemRefs.current.get(next.value)?.focus()
+      return
+    }
+  }
+
   return (
     <div
       role="radiogroup"
@@ -97,7 +112,7 @@ export function SegmentedControl<T extends string>({
           opacity: thumb.width > 0 ? 1 : 0,
         }}
       />
-      {items.map((it) => {
+      {items.map((it, index) => {
         const active = it.value === value
         const button = (
           <button
@@ -108,7 +123,9 @@ export function SegmentedControl<T extends string>({
             type="button"
             role="radio"
             aria-checked={active}
+            tabIndex={active ? 0 : -1}
             disabled={it.disabled}
+            onKeyDown={(e) => onKeyDown(e, index)}
             onClick={() => !it.disabled && onChange(it.value)}
             className={`relative z-10 flex-1 min-w-max whitespace-nowrap ${pad} font-medium transition-colors duration-fast focus-visible:outline-none focus-visible:shadow-focus disabled:opacity-40 disabled:pointer-events-none ${
               active ? "text-accent" : "text-muted hover:text-fg"

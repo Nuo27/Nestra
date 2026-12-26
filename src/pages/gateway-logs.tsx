@@ -18,6 +18,7 @@ import {
 } from "../ipc";
 import { extractError } from "../ipc/errors";
 import { qk } from "../lib/queries";
+import { formatClock } from "../lib/format";
 import { useUI } from "../stores/ui";
 import { Page } from "../components/layout/Page";
 import { PageHeader, BackLink } from "../components/layout/PageHeader";
@@ -296,7 +297,10 @@ export function GatewayLogsPage() {
 /// One log line: time · level badge · correlation chip · message (with the
 /// structured fields already rendered `k=v` by the backend).
 function LogRow({ entry }: { entry: LogEntry }) {
-  const time = entry.timestamp.length >= 12 ? entry.timestamp.slice(11, 23) : entry.timestamp;
+  // The JSON layer stamps entries in UTC (tracing's default timer); show
+  // wall-clock in the viewer's zone, like every other time in the app.
+  const ms = Date.parse(entry.timestamp);
+  const time = Number.isNaN(ms) ? entry.timestamp.slice(11, 23) : formatClock(ms);
   const tone =
     entry.level === "ERROR" ? "danger" : entry.level === "WARN" ? "warning" : "neutral";
   return (

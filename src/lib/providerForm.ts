@@ -1,4 +1,5 @@
 import type { EndpointInfo, ModelAbilities } from "../ipc";
+import i18n from "../i18n";
 
 export class ValidationError extends Error {}
 
@@ -116,3 +117,15 @@ export const PROTOCOL_META: Record<string, { labelKey: string; descKey: string }
     descKey: "providerEdit.protoCustomDesc",
   },
 };
+
+/// Short wire labels for compact surfaces (provider cards, binding rows) —
+/// the `providerEdit.proto*` labels above carry a suffix ("OpenAI • Compat")
+/// that is too wide for a one-line meta cluster. Unknown ids pass through.
+const PROTOCOL_SHORT_KEY: Record<string, string> = {
+  anthropic: "agents.protoAnthropic",
+  "openai-comp": "agents.protoOpenai",
+  "response-api": "agents.protoResponses",
+  custom: "agents.protoCustom",
+};
+
+export const protocolLabel = (p: string): string => i18n.t(PROTOCOL_SHORT_KEY[p] ?? p);

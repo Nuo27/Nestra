@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next"
 import { Plus, X } from "lucide-react"
 import { Button } from "./Button"
 import { Input } from "../ui/input"
+import { SectionLabel } from "../layout/PageHeader"
 
 /// Canonical editable key/value list. `pairs` is the source map; edits call
 /// `onChange` with a new map. Used for MCP global env, per-CLI env overrides,
@@ -58,9 +59,7 @@ export function EnvEditor({
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-2xs font-semibold uppercase tracking-[0.08em] text-subtle">
-          {title}
-        </span>
+        <SectionLabel>{title}</SectionLabel>
         <Button
           variant="subtle"
           size="xs"

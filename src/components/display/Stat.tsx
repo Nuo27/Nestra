@@ -27,7 +27,7 @@ export function Stat({
   }
   return (
     <div
-      className={`flex flex-col gap-0.5 border border-border bg-inset px-2.5 py-1.5 ${
+      className={`flex flex-col justify-center gap-0.5 border border-border bg-inset px-2.5 py-1.5 ${
         className ?? ""
       }`}
     >

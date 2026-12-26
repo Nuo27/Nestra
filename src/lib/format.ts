@@ -25,6 +25,22 @@ export function formatTime(ts: number | null): string {
   return d.toLocaleDateString(i18n.language, { month: "short", day: "numeric" });
 }
 
+/// 24h wall-clock time (HH:MM:SS) in the app language — the system locale may
+/// differ from the selected UI language and would inject AM/PM.
+export function formatClock(ts: number): string {
+  return new Date(ts).toLocaleTimeString(i18n.language, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+/// Grouped integer (1,234,567) in the app language.
+export function fmtInt(n: number): string {
+  return n.toLocaleString(i18n.language);
+}
+
 export function formatRelative(ts: number | null): string {
   if (!ts) return "";
   // Clamp: a future timestamp (clock skew, misrecorded data) must not render

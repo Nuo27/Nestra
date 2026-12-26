@@ -1,7 +1,8 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
+import { useShallow } from "zustand/react/shallow";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useUI } from "../../stores/ui";
 import { Palette } from "./Palette";
@@ -164,9 +165,17 @@ function Breadcrumb({ pathname }: { pathname: string }) {
 
 export function RootShell() {
   const { paletteOpen, openPalette, closePalette, sidebarCollapsed, toggleSidebar, pushToast } =
-    useUI();
+    useUI(useShallow((s) => ({
+      paletteOpen: s.paletteOpen,
+      openPalette: s.openPalette,
+      closePalette: s.closePalette,
+      sidebarCollapsed: s.sidebarCollapsed,
+      toggleSidebar: s.toggleSidebar,
+      pushToast: s.pushToast,
+    })));
   const { t } = useTranslation();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -175,13 +184,19 @@ export function RootShell() {
         e.preventDefault();
         if (paletteOpen) closePalette();
         else openPalette();
-      } else if (e.key === "Escape" && paletteOpen) {
-        closePalette();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [paletteOpen, openPalette, closePalette]);
+
+  // `<main>` is the scroll container (the window never scrolls), so nothing
+  // resets it on navigation — a route change would inherit the previous
+  // page's scroll offset and land mid-page. Layout effect: reset before the
+  // new route paints, so it never flashes at the old offset.
+  useLayoutEffect(() => {
+    mainRef.current?.scrollTo(0, 0);
+  }, [pathname]);
 
   // Launch-time update check (opt-in via Settings → Updates). ONE fetch per
   // launch, never a poll; an available update surfaces as a quiet toast. A
@@ -318,12 +333,12 @@ export function RootShell() {
             </div>
           </header>
 
-          <main className="min-h-0 flex-1 overflow-auto scroll">
+          <main ref={mainRef} className="min-h-0 flex-1 overflow-auto scroll">
             <Outlet />
           </main>
         </div>
 
-        {paletteOpen && <Palette />}
+        <Palette />
         <QuotaAutoDriver />
         <Toaster />
       </div>

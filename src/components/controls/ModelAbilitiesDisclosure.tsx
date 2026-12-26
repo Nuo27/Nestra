@@ -7,6 +7,8 @@ import {
   resolveThinkingLevel,
   thinkingLevelsFor,
 } from "../../lib/modelAbilities";
+import { fmtInt } from "../../lib/format";
+import { protocolLabel } from "../../lib/providerForm";
 import { Disclosure } from "./Disclosure";
 import { Button } from "./Button";
 import { Input } from "../ui/input";
@@ -85,7 +87,7 @@ function ModelAbilitiesDisclosure({
             : t("providerEdit.apiAnthropicTip")
       }
     >
-      {api === "response-api" ? "responses-api" : api === "openai-comp" ? "openai-comp" : api}
+      {protocolLabel(api)}
     </span>
   ) : null;
 
@@ -165,8 +167,8 @@ function ModelAbilitiesDisclosure({
           <div className="prose text-2xs text-subtle">
             {limitRow.effective
               ? t("providerEdit.limitsCtxOut", {
-                  ctx: (limitRow.effective.context ?? 0).toLocaleString(),
-                  out: (limitRow.effective.output ?? 0).toLocaleString(),
+                  ctx: fmtInt(limitRow.effective.context ?? 0),
+                  out: fmtInt(limitRow.effective.output ?? 0),
                 })
                 + t(
                     limitRow.overridden

@@ -29,6 +29,7 @@ const HEADER_PAD: Record<Padding, string> = {
   lg: "px-5 py-3.5",
 }
 
+
 /// Single card / panel surface for the whole app. Absorbs the ad-hoc bordered
 /// divs that were scattered around (QuotaCard, QuotaSkeleton, CliRow,
 /// EndpointCard, session message cards). `tone="danger"` for danger zones.
@@ -58,7 +59,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`surface-panel flex flex-col text-fg transition-[border-color] duration-fast${
+      className={`surface-panel flex flex-col text-fg transition-colors duration-fast hover:border-border-strong${
         className ? ` ${className}` : ""
       }`}
       style={TONE_STYLE[tone]}
@@ -67,7 +68,10 @@ export function Card({
         <div className={`border-b border-border ${HEADER_PAD[padding]}`}>
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-1.5">
-              <div className="truncate text-md font-medium">{title}</div>
+              {/* Card titles carry the mid tier of the page hierarchy:
+                  page h1 (text-xl) → card title (text-md medium) →
+                  SectionLabel (2xs uppercase). */}
+              <div className="truncate text-md font-medium text-fg">{title}</div>
               {info && <InfoButton content={info} />}
             </div>
             {action}

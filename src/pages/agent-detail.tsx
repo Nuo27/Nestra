@@ -10,6 +10,7 @@ import { SectionHeader } from "../components/layout/SectionHeader";
 import { Disclosure } from "../components/controls/Disclosure";
 import { Stat } from "../components/display/Stat";
 import { Skeleton } from "../components/ui/skeleton";
+import { fmtInt, formatClock } from "../lib/format";
 import { Badge } from "../components/ui/badge";
 import { EmptyOrchestration } from "../components/orchestration/EmptyOrchestration";
 import { useAgentModeToggle } from "../components/orchestration/ModeSwitch";
@@ -326,7 +327,7 @@ function MigrationRow({ m }: { m: RouteMigrationRow }) {
       <span className="text-fg">{m.to_endpoint_id ?? "—"}</span>
       <span className="text-subtle">{m.reason}</span>
       <span className="ml-auto text-subtle tabular">
-        {new Date(m.at_ms).toLocaleTimeString()}
+        {formatClock(m.at_ms)}
       </span>
     </li>
   );
@@ -395,7 +396,7 @@ function UsageCard({ agentId }: { agentId: string }) {
     return { totals, byModel: [...byModel.values()] };
   }, [rows]);
 
-  const fmt = (n: number) => n.toLocaleString();
+  const fmt = fmtInt;
   const fmtUsd = (n: number) =>
     n < 0.01 && n > 0 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
 

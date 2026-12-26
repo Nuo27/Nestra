@@ -74,7 +74,7 @@ export function ErrorBanner({
         <button
           type="button"
           onClick={onRetry}
-          className="shrink-0 font-medium leading-relaxed hover:brightness-125 focus-visible:shadow-focus"
+          className="shrink-0 font-medium leading-relaxed hover:brightness-110 focus-visible:shadow-focus"
         >
           {t("common.retry")}
         </button>

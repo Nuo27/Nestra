@@ -188,6 +188,10 @@ export function GatewayPage() {
 
       <GatewayTuningSection />
 
+      {/* Port + token: two quiet info cards side by side (the same
+          lg:grid-cols-2 beat as the Overview dashboard) instead of two
+          full-width strips. */}
+      <div className="grid items-start gap-4 lg:grid-cols-2">
       <Card title={t("gateway.portCard")} description={t("gateway.portCardDesc")}>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
@@ -289,6 +293,7 @@ export function GatewayPage() {
           </div>
         </div>
       </Card>
+      </div>
     </Page>
   );
 }

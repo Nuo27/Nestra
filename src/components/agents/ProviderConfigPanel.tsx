@@ -9,6 +9,7 @@ import {
 } from "../../ipc";
 import { extractError } from "../../ipc/errors";
 import { qk } from "../../lib/queries";
+import { protocolLabel } from "../../lib/providerForm";
 import { useUI } from "../../stores/ui";
 import { Button } from "../controls/Button";
 import { ButtonGroup } from "../controls/ButtonGroup";
@@ -275,15 +276,6 @@ export function ProviderList({
   const { t } = useTranslation();
   const noneSelected = selected.size === 0;
 
-  const protoLabel = (p: string) =>
-    p === "anthropic"
-      ? t("agents.protoAnthropic")
-      : p === "openai-comp"
-        ? t("agents.protoOpenai")
-        : p === "response-api"
-          ? t("agents.protoResponses")
-          : t("agents.protoCustom");
-
   /// For a selected option that offers ≥2 accepted wires, render a compact
   /// picker (the per-binding protocol override). Otherwise the read-only
   /// comma-joined protocol list. The picker is the only place a dual-protocol
@@ -298,12 +290,12 @@ export function ProviderList({
           ariaLabel={t("agents.wirePickerTitle")}
           value={value}
           onChange={(next) => onPickProto(o.id, next)}
-          items={o.accepted.map((p) => ({ value: p, label: protoLabel(p) }))}
+          items={o.accepted.map((p) => ({ value: p, label: protocolLabel(p) }))}
         />
       );
     }
     return o.protocols.length > 0 ? (
-      <span className="shrink-0 text-xs text-muted">{o.protocols.join(", ")}</span>
+      <span className="shrink-0 text-xs text-muted">{o.protocols.map(protocolLabel).join(", ")}</span>
     ) : null;
   };
 

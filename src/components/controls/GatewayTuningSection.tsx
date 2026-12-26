@@ -110,7 +110,7 @@ export function GatewayTuningSection() {
           setDraft({ ...draft, [f.key]: clamped });
         }}
       />
-      <span className="text-[11px] leading-tight text-subtle">
+      <span className="text-xs leading-tight text-subtle">
         {t(`settings.gatewayTuning_${f.suffix}Hint`, { min: f.min, max: f.max })}
       </span>
     </label>

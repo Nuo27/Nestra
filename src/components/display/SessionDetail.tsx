@@ -226,9 +226,9 @@ export function SessionDetail({ id, provider }: { id: string; provider: string }
             {session?.is_subagent ? t("sessions.subagentSuffix") : ""}
           </SectionLabel>
         </div>
-        <h1 className="mt-1 break-words text-lg font-medium tracking-[-0.01em] text-fg">
+        <h2 className="mt-1 break-words text-xl font-semibold tracking-[-0.01em] text-fg">
           {session?.title ?? id}
-        </h1>
+        </h2>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">
           {session?.project && <span>{session.project}</span>}
           {session?.cwd && <span className="min-w-0 max-w-[50%] truncate font-mono">· {session.cwd}</span>}

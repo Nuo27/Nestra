@@ -271,7 +271,7 @@ export function McpPage() {
             </ErrorBanner>
           )}
 
-          {q.data && servers.length === 0 && (
+          {!q.isLoading && !q.isError && servers.length === 0 && (
             <EmptyState
               title={t("mcp.noServers")}
               hint={t("mcp.noServersHint")}

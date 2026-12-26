@@ -1,4 +1,5 @@
 import * as React from "react"
+import { FieldContext } from "./fieldContext"
 
 type Size = "sm" | "md"
 
@@ -16,18 +17,24 @@ type TextareaProps = Omit<React.ComponentProps<"textarea">, "size"> & {
 /// shared primitive replaces ad-hoc `<textarea>` instances that otherwise
 /// drift on padding, error border, and focus-ring colour.
 const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
-  ({ className, size = "md", error, rows = 3, ...props }, ref) => (
+  ({ className, size = "md", error, rows = 3, ...props }, ref) => {
+    const field = React.useContext(FieldContext)
+    return (
     <textarea
       ref={ref}
       rows={rows}
+      aria-labelledby={field?.labelId}
+      aria-describedby={field?.describedBy}
+      aria-invalid={error || undefined}
       className={`surface-field block w-full ${SIZE_CLASS[size]} ${
         error ? "!border-danger" : ""
-      } text-fg transition-[border-color,box-shadow] duration-fast placeholder:text-subtle hover:border-border-strong focus-visible:outline-none focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-50${
+      } text-fg transition-[border-color,box-shadow] duration-fast placeholder:text-subtle hover:border-border-strong focus-visible:outline-none focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-40${
         className ? ` ${className}` : ""
       }`}
       {...props}
     />
-  ),
+    )
+  },
 )
 Textarea.displayName = "Textarea"
 

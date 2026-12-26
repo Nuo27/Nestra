@@ -136,7 +136,7 @@ function QuotaCard({ endpoint }: { endpoint: EndpointInfo }) {
     <Card padding="lg">
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="text-md font-medium tracking-[-0.01em]">{cardTitle}</div>
+          <h1 className="text-xl font-semibold tracking-[-0.01em]">{cardTitle}</h1>
           {/* Query-plan status — the active handle for quota. "not configured"
               is muted so the eye is drawn to the bars area's configure CTA. */}
           <span

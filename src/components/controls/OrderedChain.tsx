@@ -77,7 +77,7 @@ export function OrderedChain({
                         aria-label={t("common.moveUp", { name: labelFor(id) })}
                         onClick={() => move(i, i - 1)}
                         disabled={i === 0}
-                        className="brackets-state px-0.5 text-2xs hover:text-fg disabled:pointer-events-none disabled:opacity-30"
+                        className="brackets-state px-0.5 text-2xs hover:text-fg disabled:pointer-events-none disabled:opacity-40"
                       >
                         ▲
                       </button>
@@ -86,7 +86,7 @@ export function OrderedChain({
                         aria-label={t("common.moveDown", { name: labelFor(id) })}
                         onClick={() => move(i, i + 1)}
                         disabled={i === ids.length - 1}
-                        className="brackets-state px-0.5 text-2xs hover:text-fg disabled:pointer-events-none disabled:opacity-30"
+                        className="brackets-state px-0.5 text-2xs hover:text-fg disabled:pointer-events-none disabled:opacity-40"
                       >
                         ▼
                       </button>

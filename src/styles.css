@@ -75,10 +75,13 @@
   --border: #2f2f2d;
   --border-strong: #5a5955;
 
-  /* text — warm off-white ramp (token fg0/fg2/fg3) */
+  /* text — warm off-white ramp (token fg0/fg2/fg3).
+     subtle/muted sit at ≥4.5:1 and ≥6:1 on canvas so tertiary text
+     (placeholders, row meta, hints) meets WCAG AA; keep a visible step
+     between the two tiers when tuning. */
   --fg: #e8e4dc;
-  --fg-muted: #938e87;
-  --fg-subtle: #5a5955;
+  --fg-muted: #a39d96;
+  --fg-subtle: #8a867e;
   --fg-on-accent: #1a1918;
 
   /* accent — clay/terracotta (functions, titles, active, focus) */
@@ -145,17 +148,16 @@
   --bg-overlay: #ffffff;
   --bg-inset: #e6e5e1;
 
-  /* borders */
-  /* #d6d4cc: #e0dfd9 (the palette's hairline) sat below 1.15:1 on the paper
-     surfaces — card edges and the dashed EmptyState outline all but vanished.
-     One step deeper keeps the hairline feel while staying visible. */
+  /* borders — #d6d4cc sits below 1.15:1 on the paper surfaces (see the
+     dark-side note); border-strong keeps a clear step up so card edges
+     and hovers read on light. */
   --border: #d6d4cc;
-  --border-strong: #c9c7bf;
+  --border-strong: #b5b2a8;
 
   /* text — warm dark ink (token light fg0/fg2/fg3) */
   --fg: #2a2920;
-  --fg-muted: #6c675f;
-  --fg-subtle: #858179;
+  --fg-muted: #57524b;
+  --fg-subtle: #6c6961;
   --fg-on-accent: #faf9f5;
 
   /* accent — deep clay for contrast on light */
@@ -375,6 +377,10 @@ a:focus-visible,
 }
 
 /* ── Scrollbars (thin, themed) ─────────────────────────────────────────── */
+/* Both properties: Firefox takes `scrollbar-color`; Chromium (WebView2)
+   honors it too since 121 — the ::-webkit rules below only fill in the
+   grip geometry. `--border-strong` keeps the thumb a visible step above
+   the track in BOTH themes (light `--border` nearly matches the paper). */
 .scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
@@ -487,11 +493,13 @@ a:focus-visible,
 .checkbox-wrapper-8 .tgl + .tgl-btn::after,
 .checkbox-wrapper-8 .tgl + .tgl-btn::before {
   box-sizing: border-box;
-  transform: skew(10deg);
+  /* The labels never move via `left`: each sits at a fixed offset and slides
+     by a percentage `translateX` (compositor-only, no layout). */
+  transform: translateX(var(--shift, 0%)) skew(10deg);
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: left var(--dur-fast, 120ms) var(--ease-out);
+  transition: transform var(--dur-fast, 120ms) var(--ease-out);
   width: 100%;
   height: 100%;
   top: 0;
@@ -509,19 +517,19 @@ a:focus-visible,
   content: attr(data-tg-off);
 }
 .checkbox-wrapper-8 .tgl + .tgl-btn:active::before {
-  left: -10%;
+  --shift: -10%;
 }
 .checkbox-wrapper-8 .tgl:checked + .tgl-btn {
   background: var(--success);
 }
 .checkbox-wrapper-8 .tgl:checked + .tgl-btn::before {
-  left: -100%;
+  --shift: -100%;
 }
 .checkbox-wrapper-8 .tgl:checked + .tgl-btn::after {
-  left: 0;
+  --shift: -100%;
 }
 .checkbox-wrapper-8 .tgl:checked + .tgl-btn:active::after {
-  left: 10%;
+  --shift: 10%;
 }
 .checkbox-wrapper-8 .tgl:focus-visible + .tgl-btn,
 .checkbox-wrapper-8 .tgl:focus-visible + .tgl-btn:active {
@@ -560,7 +568,7 @@ a:focus-visible,
   overflow: hidden;
   -webkit-tap-highlight-color: transparent;
   transform: translate3d(0, 0, 0);
-  transition: border-color 0.2s var(--ease-out);
+  transition: border-color var(--dur-fast, 120ms) var(--ease-out);
 }
 .checkbox:hover {
   border-color: var(--accent);
@@ -578,8 +586,9 @@ a:focus-visible,
   cursor: pointer;
 }
 /* The sliding fill: a square larger than the box, rotated 45°. Tucked
- * diagonally off-screen when unchecked; translated to cover the box on
- * check. Sized so the rotated diagonal fully covers the 16px box. */
+   diagonally off-screen when unchecked (top/left are static); translated
+   to cover the box on check. Sized so the rotated diagonal fully covers
+   the 16px box. The slide is a transform so it never touches layout. */
 .checkbox-fill {
   position: absolute;
   width: 30px;
@@ -588,13 +597,12 @@ a:focus-visible,
   left: -26px;
   background: var(--accent);
   transform: rotateZ(45deg);
-  transition: top 0.3s var(--ease-out), left 0.3s var(--ease-out);
+  transition: transform 0.3s var(--ease-out);
   z-index: 1;
   pointer-events: none;
 }
 .checkbox > input:checked + .checkbox-fill {
-  top: -5px;
-  left: -5px;
+  transform: translate(21px, 21px) rotateZ(45deg);
 }
 /* Focus ring on the visible box, not the hidden input. */
 .checkbox:has(input:focus-visible) {
@@ -606,6 +614,25 @@ a:focus-visible,
 }
 .checkbox:has(input:disabled) input {
   cursor: not-allowed;
+}
+
+/* Forced (high-contrast) colors drop box-shadow backgrounds, which would
+   erase both the focus ring and the checkbox fill. Restore an outline ring
+   and paint the fill with the system highlight instead. */
+@media (forced-colors: active) {
+  button:focus-visible,
+  a:focus-visible,
+  [role="button"]:focus-visible,
+  [tabindex]:focus-visible,
+  .checkbox:has(input:focus-visible),
+  .checkbox-wrapper-8 .tgl:focus-visible + .tgl-btn {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+  .checkbox-fill {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
 }
 
 /* ── Reduced motion ────────────────────────────────────────────────────── */

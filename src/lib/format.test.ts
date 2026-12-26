@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { formatRelative, formatTime } from "./format";
+import { formatClock, fmtInt, formatRelative, formatTime } from "./format";
+
+describe("formatClock / fmtInt", () => {
+  it("formats 24h clock time in the app language", () => {
+    const ts = new Date(2026, 0, 2, 14, 5, 9).getTime();
+    expect(formatClock(ts)).toMatch(/^14:05:09$/);
+  });
+
+  it("groups integers in the app language", () => {
+    expect(fmtInt(1_234_567)).toBe("1,234,567");
+    expect(fmtInt(0)).toBe("0");
+  });
+});
 
 describe("formatTime", () => {
   it("returns empty for null/0", () => {

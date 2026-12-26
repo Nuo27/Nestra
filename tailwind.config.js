@@ -89,6 +89,16 @@ export default {
       boxShadow: {
         focus: "var(--shadow-focus)",
       },
+      // Overlay layers, lowest → highest: 10 in-page chrome (sticky headers,
+      // resize grip), 20 anchored menus, 50 modal scrim + panel, 60 toasts,
+      // 70 tooltips.
+      zIndex: {
+        10: "10",
+        20: "20",
+        50: "50",
+        60: "60",
+        70: "70",
+      },
       transitionDuration: {
         fast: "120ms",
         DEFAULT: "150ms",

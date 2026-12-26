@@ -34,6 +34,11 @@ export function EmptyState({
         </div>
       )}
       {action && <div className="mt-5 flex justify-center">{action}</div>}
+      {/* Terminal prompt tail — the "waiting for input" glyph, so an empty
+          block reads as an idle prompt rather than a hole. */}
+      <div aria-hidden="true" className="mt-4 font-mono text-2xs text-subtle">
+        <span className="text-accent">{">"}</span> _
+      </div>
     </div>
   )
 }

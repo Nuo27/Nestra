@@ -13,6 +13,7 @@ import {
 } from "../ipc/gateway";
 import { agentGatewayEnabled, tasks, usageSummary } from "../ipc/orchestration";
 import { invalidateGateway, qk } from "../lib/queries";
+import { fmtInt } from "../lib/format";
 import { useUI } from "../stores/ui";
 import { Page } from "../components/layout/Page";
 import { PageHeader } from "../components/layout/PageHeader";
@@ -277,7 +278,9 @@ function GatewaySummaryCard() {
       ) : statusQ.isError ? (
         <EmptyOrchestration title={t("common.loadFailed")} hint={t("overview.loadFailedHint")} />
       ) : (
-        <div className="space-y-3">
+        // `h-full` + `flex-1` let the tiles fill the card body, so a
+        // row-stretched card never shows an empty band under its content.
+        <div className="flex h-full flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge
               tone={tone}
@@ -291,7 +294,7 @@ function GatewaySummaryCard() {
               <span className="truncate font-mono text-2xs text-subtle">{st.bound_base_url}</span>
             )}
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid flex-1 auto-rows-fr grid-cols-3 gap-2">
             <Stat
               label={t("overview.routingAgents")}
               value={String(st?.agents_enabled.length ?? 0)}
@@ -350,7 +353,7 @@ function UsageSummaryCard() {
     return { totals, byEndpoint: list };
   }, [rows]);
 
-  const fmt = (n: number) => n.toLocaleString();
+  const fmt = fmtInt;
   const fmtUsd = (n: number) => (n < 0.01 && n > 0 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
 
   return (

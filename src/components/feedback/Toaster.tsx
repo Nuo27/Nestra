@@ -59,7 +59,7 @@ export function Toaster() {
     <>
       <ConfirmHost />
       {visible.length > 0 && (
-        <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex flex-col gap-2">
+        <div className="pointer-events-none fixed bottom-4 right-4 z-60 flex flex-col gap-2">
           {visible.map((toast) => {
             const { glyph, accent } = TONE[toast.tone]
             const isLeaving = leaving.has(toast.id)

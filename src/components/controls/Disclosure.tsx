@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react"
+import { useTranslation } from "react-i18next"
 import { ChevronRight } from "lucide-react"
 
 /// Generic collapsible section — shared header/chevron/animation anatomy.
@@ -30,6 +31,7 @@ export function Disclosure({
   buttonClassName?: string
 }) {
   const [internal, setInternal] = useState(defaultOpen)
+  const { t } = useTranslation()
   const isOpen = open !== undefined ? open : internal
   const toggle = () => {
     const next = !isOpen
@@ -64,8 +66,9 @@ export function Disclosure({
        * CSS grid `0fr ↔ 1fr` row-template animation is the only CSS-only
        * height transition that doesn't need JS measurement (DESIGN.md §11).
        * The inner panel is always mounted so we get the exit animation;
-       * overflow-hidden on the wrapper clips it. `aria-hidden` toggles for
-       * assistive tech without affecting the transition.
+      * overflow-hidden on the wrapper clips it. `inert` keeps the collapsed
+       * panel out of the tab order and the accessibility tree, so focus can
+       * never land on a control the user cannot see.
        */}
       <div
         className="grid transition-[grid-template-rows] duration-150 ease-out"
@@ -74,8 +77,8 @@ export function Disclosure({
         <div
           id={panelId}
           role="region"
-          aria-label="disclosure content"
-          aria-hidden={!isOpen}
+          aria-label={t("common.disclosureContent")}
+          inert={!isOpen}
           className="min-h-0 overflow-hidden"
         >
           {children}

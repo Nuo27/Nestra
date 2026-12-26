@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react"
+import { useId, useRef, type KeyboardEvent, type ReactNode } from "react"
 
 interface TabItem {
   id: string
@@ -40,6 +40,9 @@ export function Tabs({
 }) {
   const t = size === "sm" ? "text-xs" : "text-sm"
   const pad = size === "sm" ? "px-2 py-1" : "px-2.5 py-1.5"
+  // Per-instance: several Tabs can share a page with the same item ids.
+  const uid = useId()
+  const tabRefs = useRef(new Map<string, HTMLButtonElement>())
 
   // Roving-tabindex arrow handling shared by both variants.
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -51,19 +54,21 @@ export function Tabs({
     const next = items[(idx + dir + items.length) % items.length];
     onChange(next.id);
     // Move focus to the newly-selected tab (it is the only tab stop).
-    const target = document.getElementById(`tab-${next.id}`);
-    target?.focus();
+    tabRefs.current.get(next.id)?.focus();
   };
 
   const tabButton = (it: TabItem, active: boolean, cls: string) => (
     <button
       key={it.id}
-      id={`tab-${it.id}`}
+      id={`${uid}-${it.id}`}
+      ref={(el) => {
+        if (el) tabRefs.current.set(it.id, el)
+        else tabRefs.current.delete(it.id)
+      }}
       type="button"
       role="tab"
       aria-selected={active}
       tabIndex={active ? 0 : -1}
-      aria-controls={ariaLabel ? `${ariaLabel}-panel` : undefined}
       onClick={() => onChange(it.id)}
       onKeyDown={onKeyDown}
       className={cls}

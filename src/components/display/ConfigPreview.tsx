@@ -123,6 +123,17 @@ function tiers(m: Models): { haiku: string; sonnet: string; opus: string } {
   };
 }
 
+/** Every model id the Rust writers emit for this endpoint: default first,
+ *  then tiers (anthropic wires), then the available list — deduped, empties
+ *  dropped. Direct mode exposes the full endpoint catalog; the default is
+ *  only the startup pointer. */
+function modelIds(m: Models, anthropic: boolean): string[] {
+  const ids = anthropic
+    ? [m.default, m.haiku, m.sonnet, m.opus, ...(m.available ?? [])]
+    : [m.default, ...(m.available ?? [])];
+  return [...new Set(ids.filter((x): x is string => Boolean(x)))];
+}
+
 function claudeCodePreview(e: EndpointInfo, m: Models, adv: Record<string, string>): Preview {
   const t = tiers(m);
   const reserved = new Set([
@@ -161,7 +172,7 @@ function zcodePreview(e: EndpointInfo, m: Models, hasAnthropic: boolean): Previe
   const key = `nestra-${e.id}`;
   const kind = hasAnthropic ? "anthropic" : "openai-compatible";
   const baseURL = hasAnthropic ? pickUrl(e, "anthropic") : pickUrl(e, "openai-comp", "custom");
-  const ids = (m.available?.length ? m.available : m.default ? [m.default] : []).filter(Boolean);
+  const ids = modelIds(m, hasAnthropic);
   const models: Record<string, { limit: { context: number; output: number }; modalities: { input: string[]; output: string[] } }> = {};
   for (const id of ids) {
     models[id] = {
@@ -188,14 +199,7 @@ function zcodePreview(e: EndpointInfo, m: Models, hasAnthropic: boolean): Previe
 function openCodePreview(e: EndpointInfo, m: Models, hasAnthropic: boolean): Preview {
   const key = `nestra-${e.id}`;
   const npm = hasAnthropic ? "@ai-sdk/anthropic" : "@ai-sdk/openai-compatible";
-  const ids =
-    hasAnthropic
-      ? [m.haiku, m.sonnet, m.opus].filter(Boolean) as string[]
-      : m.available?.length
-        ? m.available
-        : m.default
-          ? [m.default]
-          : [];
+  const ids = modelIds(m, hasAnthropic);
   const models: Record<string, { name: string }> = {};
   for (const id of ids) models[id] = { name: id };
   const block = {
@@ -215,14 +219,7 @@ function openCodePreview(e: EndpointInfo, m: Models, hasAnthropic: boolean): Pre
 function piPreview(e: EndpointInfo, m: Models, hasAnthropic: boolean): Preview {
   const key = `nestra-${e.id}`;
   const api = hasAnthropic ? "anthropic" : "openai-comp";
-  const ids =
-    hasAnthropic
-      ? [m.haiku, m.sonnet, m.opus].filter(Boolean) as string[]
-      : m.available?.length
-        ? m.available
-        : m.default
-          ? [m.default]
-          : [];
+  const ids = modelIds(m, hasAnthropic);
   const models = ids.map((id) => ({ id: `${key}:${id}`, provider: key, name: id }));
   return {
     id: "pi-cli",
