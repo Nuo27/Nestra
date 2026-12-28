@@ -8,7 +8,7 @@ import {
 } from "../../ipc";
 import { qk } from "../../lib/queries";
 import { useUI } from "../../stores/ui";
-import { isPlanActive, resolvePlan, shouldCatchUpRefresh } from "../../lib/quota";
+import { isLoginBased, isPlanActive, resolvePlan, shouldCatchUpRefresh } from "../../lib/quota";
 
 /// App-level quota auto-refresh driver — the ONE refresh authority. Mounted
 /// once in RootShell so armed endpoints keep refreshing on every page, not
@@ -51,7 +51,15 @@ export function QuotaAutoDriver() {
       const settings = qc.getQueryData<RefreshSettings>(qk.quotaRefresh());
       for (const e of endpoints) {
         const cfg = settings?.endpoints[e.id];
-        if (!cfg || !isPlanActive(resolvePlan(cfg, e)) || !(cfg.provisioned ?? false)) {
+        // ChatGPT-login endpoints have no fetchable usage (OpenAI exposes no
+        // windows to subscription-sharing tokens) — polling them is a
+        // keychain read per interval that always returns the same notice.
+        if (
+          !cfg ||
+          isLoginBased(cfg) ||
+          !isPlanActive(resolvePlan(cfg, e)) ||
+          !(cfg.provisioned ?? false)
+        ) {
           continue;
         }
         const key = qk.endpointQuota(e.id);

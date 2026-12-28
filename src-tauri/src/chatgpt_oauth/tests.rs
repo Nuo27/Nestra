@@ -187,3 +187,106 @@ fn secret_id_is_filesystem_safe() {
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'));
 }
 
+
+// ---- Sign-out: revoke at OpenAI, then drop the local credential ----
+
+/// One-shot local HTTP server: records the next request (head + body) and
+/// answers it with `status`. Returns the URL to call and the request channel.
+fn one_shot_server(status: u16) -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/revoke", listener.local_addr().expect("addr"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        // Bounded reads: a stalled client must fail the test, never hang it.
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+        let mut raw = vec![0u8; 8 * 1024];
+        let mut buf = Vec::new();
+        loop {
+            let n = std::io::Read::read(&mut stream, &mut raw).expect("read");
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&raw[..n]);
+            // Done once the head and the Content-Length body are both in.
+            let complete = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|pos| {
+                let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().expect("content-length"))
+                    })
+                    .unwrap_or(0);
+                buf.len() >= pos + 4 + len
+            });
+            if complete == Some(true) {
+                break;
+            }
+        }
+        let _ = tx.send(String::from_utf8_lossy(&buf).to_string());
+        let resp = format!(
+            "HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let _ = std::io::Write::write_all(&mut stream, resp.as_bytes());
+    });
+    (url, rx)
+}
+
+// The sign-out tests touch no keychain at all: `NESTRA_KEYCHAIN_DIR` is a
+// process-global switch that other tests flip while these run in parallel,
+// so a credential stored here could land in — or vanish from — someone
+// else's directory between two calls. They exercise `forget_login` with the
+// tokens handed in directly; the blob round-trip itself is covered by the
+// `secrets` tests.
+
+#[test]
+fn logout_posts_the_revoke_request_then_clears_the_login() {
+    let (url, got) = one_shot_server(200);
+    let id = format!("logout-ok-{}", std::process::id());
+    let mut tokens = prev_tokens();
+    tokens.refresh_token = "refresh-1".into();
+    tokens.client_id = "client-1".into();
+    cache_put(&id, &tokens);
+
+    let started = std::time::Instant::now();
+    forget_login(&id, Some(&tokens), &url).expect("logout");
+    // A revoke that merely timed out would also get here — pin the fast
+    // path so this test cannot pass on the timeout fallback.
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+
+    // RFC 7009 shape: the refresh token, its type hint, and the client it
+    // was issued to.
+    let req = got
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the revoke request must reach the server");
+    assert!(req.starts_with("POST /revoke "));
+    assert!(req.contains("token=refresh-1"));
+    assert!(req.contains("token_type_hint=refresh_token"));
+    assert!(req.contains("client_id=client-1"));
+    // The hot-path cache no longer carries the login.
+    assert!(cache_get(&id).is_none());
+}
+
+#[test]
+fn logout_clears_the_login_even_when_revoke_fails() {
+    // Offline / already-invalid token: the provider call may fail, but the
+    // sign-out must still complete.
+    let (url, _got) = one_shot_server(500);
+    let id = format!("logout-failing-{}", std::process::id());
+    let tokens = prev_tokens();
+    cache_put(&id, &tokens);
+    forget_login(&id, Some(&tokens), &url).expect("local logout still succeeds");
+    assert!(cache_get(&id).is_none());
+}
+
+#[test]
+fn logout_without_a_login_sends_nothing() {
+    let (url, got) = one_shot_server(200);
+    forget_login("never-logged-in", None, &url).expect("no-op");
+    assert!(
+        got.recv_timeout(std::time::Duration::from_millis(300)).is_err(),
+        "no request must be sent"
+    );
+}

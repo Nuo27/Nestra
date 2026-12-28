@@ -191,19 +191,6 @@ impl QuotaQueryPlan {
     }
 }
 
-/// True when the plan authenticates via the Nestra ChatGPT login instead of
-/// an API key (`OpenaiBusiness`). The keep-alive worker includes keyless
-/// endpoints whose plan is login-based, and `endpoint_fetch_quota` skips the
-/// API-key requirement for them.
-pub fn plan_uses_login(plan: &QuotaQueryPlan) -> bool {
-    matches!(
-        plan,
-        QuotaQueryPlan::Preset {
-            kind: BuiltinKind::OpenaiBusiness
-        }
-    )
-}
-
 /// Resolve a built-in fetcher kind from the endpoint's base_url host. Legacy
 /// fallback only — primary dispatch is driven by [`QuotaQueryPlan`] via
 /// [`fetch_with_plan`]. Used by `quota_refresh::resolve_plan` to backfill

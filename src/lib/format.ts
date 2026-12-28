@@ -14,6 +14,13 @@ export function formatTime(ts: number | null): string {
       hour12: false,
     });
   }
+  // Future deadlines on another day (an entered reset time, a scheduled
+  // ping): the relative branches below only read the past and would render
+  // them as a negative "days ago".
+  if (ts > now.getTime()) {
+    const day = d.toLocaleDateString(i18n.language, { month: "short", day: "numeric" });
+    return `${day} ${formatClock(ts).slice(0, 5)}`;
+  }
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
   if (d.toDateString() === yesterday.toDateString()) {

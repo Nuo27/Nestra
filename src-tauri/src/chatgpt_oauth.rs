@@ -34,6 +34,12 @@ use tauri::{AppHandle, Emitter};
 
 const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
 const TOKEN_URL: &str = "https://auth.openai.com/api/accounts/oauth/token";
+/// Session revocation — called on sign-out so the refresh token stops being
+/// live at OpenAI, not just locally.
+const REVOKE_URL: &str = "https://auth.openai.com/api/accounts/oauth/revoke";
+/// A logout must not hang on the network; the local credential is dropped
+/// regardless of the outcome.
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// First-time sign-in uses this registration client; OpenAI issues and
 /// registers a per-agent client and returns its id on the callback.
 const REGISTRATION_CLIENT_ID: &str = "dynamic_agent_client";
@@ -156,12 +162,56 @@ pub fn login_status(endpoint_id: &str) -> AppResult<LoginStatus> {
     })
 }
 
-/// Drop the login + the in-memory cache for an endpoint.
+/// Drop the login for an endpoint: revoke the refresh token at OpenAI, then
+/// delete the stored blob and its cache entry. A failed revoke (offline,
+/// token already gone) is logged and the local logout proceeds.
 pub fn logout(endpoint_id: &str) -> AppResult<()> {
+    // A corrupt blob can't be revoked either — still falls through to the
+    // local delete below.
+    let stored = load_creds(endpoint_id).ok().flatten();
+    forget_login(endpoint_id, stored.as_ref(), REVOKE_URL)
+}
+
+/// The half of [`logout`] that needs nothing from the keychain: revoke the
+/// tokens already in hand (best-effort), then drop the local blob and its
+/// cache entry. `revoke_url` is a parameter so the sequence is testable on a
+/// local listener, without any stored credential.
+fn forget_login(
+    endpoint_id: &str,
+    stored: Option<&StoredTokens>,
+    revoke_url: &str,
+) -> AppResult<()> {
+    if let Some(tokens) = stored {
+        if !tokens.client_id.is_empty() && !tokens.refresh_token.is_empty() {
+            if let Err(e) =
+                revoke_refresh_token(revoke_url, &tokens.client_id, &tokens.refresh_token)
+            {
+                tracing::warn!(
+                    endpoint = %endpoint_id, error = %e,
+                    "chatgpt token revoke failed — dropping the local login anyway"
+                );
+            }
+        }
+    }
     crate::secrets::delete(&secret_id(endpoint_id))?;
     if let Ok(mut cache) = TOKEN_CACHE.lock() {
         cache.remove(endpoint_id);
     }
+    Ok(())
+}
+
+/// Ask OpenAI to end the session (RFC 7009 shape: the refresh token with a
+/// `refresh_token` hint and the client it was issued to). Tokens that are
+/// already invalid answer 2xx as well, so any success status is done.
+fn revoke_refresh_token(url: &str, client_id: &str, refresh_token: &str) -> AppResult<()> {
+    ureq::post(url)
+        .timeout(REVOKE_TIMEOUT)
+        .send_form(&[
+            ("token", refresh_token),
+            ("token_type_hint", "refresh_token"),
+            ("client_id", client_id),
+        ])
+        .map_err(|e| AppError::Internal(format!("revoke endpoint: {e}")))?;
     Ok(())
 }
 

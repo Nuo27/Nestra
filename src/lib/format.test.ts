@@ -25,6 +25,16 @@ describe("formatTime", () => {
     expect(formatTime(ts)).toMatch(/^\d{2}:\d{2}$/);
   });
 
+  it("renders a future date on another day as date + clock, never negative days ago", () => {
+    const future = new Date();
+    future.setDate(future.getDate() + 6);
+    expect(formatTime(future.getTime())).toMatch(/^[A-Z][a-z]{2} \d{1,2} \d{2}:\d{2}$/);
+    // The past keeps its relative form.
+    const past = new Date();
+    past.setDate(past.getDate() - 5);
+    expect(formatTime(past.getTime())).toBe("5d ago");
+  });
+
   it("labels yesterday", () => {
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);

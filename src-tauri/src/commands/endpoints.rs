@@ -215,6 +215,9 @@ pub async fn endpoint_delete(
         let _existed = db::delete_endpoint(&conn, &id)?;
         drop(conn);
         let _ = secrets::delete(&id);
+        // A ChatGPT login endpoint also holds OAuth tokens: revoke them at
+        // OpenAI and drop the stored login along with the endpoint.
+        let _ = crate::chatgpt_oauth::logout(&id);
         Ok(())
     })
     .await?;
@@ -539,8 +542,24 @@ pub async fn endpoint_create_with_preset(
                     },
                 });
             }
-            let cached_str = build_models_json(vec![model.clone()])?;
-            let overrides = serde_json::json!({ model.as_str(): { "api": "response-api" } });
+            // Seed the FULL ChatGPT-subscription list (opencode's fallback
+            // allowlist) — a login endpoint has no `/models` probe, and the
+            // old single-default seed left the picker with one entry. The
+            // default stays first; every entry rides the Responses wire,
+            // same as the default did.
+            let mut models = vec![model.clone()];
+            models.extend(
+                crate::commands::presets::OPENAI_LOGIN_MODELS
+                    .iter()
+                    .filter(|m| **m != model)
+                    .map(|m| m.to_string()),
+            );
+            let cached_str = build_models_json(models.clone())?;
+            let mut overrides = serde_json::Map::new();
+            for m in &models {
+                overrides.insert(m.clone(), serde_json::json!({ "api": "response-api" }));
+            }
+            let overrides = serde_json::Value::Object(overrides);
             let ep_id = id.clone();
             let conn = db.lock().map_err(|e| AppError::Internal(e.to_string()))?;
             db::set_endpoint_models(&conn, &id, &cached_str)?;
@@ -927,11 +946,10 @@ pub async fn endpoint_fetch_quota(
             (endpoint, cfg)
         };
         let plan = crate::quota_refresh::resolve_plan(&cfg, &endpoint);
-        // Login-based plans (ChatGPT Business) authenticate via the Nestra
-        // OAuth login — no API key exists for the endpoint, and the fetcher
-        // surfaces a clear "not logged in" snapshot when the login is
-        // missing.
-        let key = if crate::endpoint_quota::plan_uses_login(&plan) {
+        // Login-based endpoints (ChatGPT login) authenticate via the Nestra
+        // OAuth login — no API key exists, and the fetcher surfaces a clear
+        // "not logged in" snapshot when the login is missing.
+        let key = if cfg.login_based {
             String::new()
         } else {
             secrets::get(&id)?.ok_or_else(|| {
@@ -973,16 +991,23 @@ pub async fn endpoint_fetch_quota(
             &plan,
             opencode.as_ref().map(|(c, w)| (c.as_str(), w.as_str())),
         );
-        // Provisioning side-effect: any successful fetch (manual refresh,
-        // worker tick, UI Verify) stamps provisioned=true so the keep-alive
-        // worker is allowed to arm and the quota bars unlock. This is the
-        // single chokepoint for "data has been correctly retrieved".
         if quota.ok && !quota.items.is_empty() {
             // `pct` is the USED percentage (100 = exhausted): remaining is
             // 100 minus the worst item, clamped. Feeds the router's
-            // low-remaining soft skip (pick_by_targets).
+            // low-remaining soft-skip (pick_by_targets).
             let worst_used = quota.items.iter().map(|i| i.pct).fold(f64::MIN, f64::max);
             orch_quota.set_remaining(&feed_id, 100.0 - worst_used);
+        }
+        // Provisioning side-effect: a successful fetch — or, for a ChatGPT
+        // login endpoint, the completed login itself (OpenAI exposes no
+        // windows to SIWC tokens, so no fetch can ever succeed there) —
+        // stamps provisioned=true so the keep-alive worker is allowed to arm
+        // and the quota bars unlock. The single chokepoint for "data has
+        // been correctly retrieved". Skipped once the gate is open: it is a
+        // whole-blob write and auto-refresh re-fetches every few seconds.
+        let verified = (quota.ok && !quota.items.is_empty())
+            || (cfg.login_based && crate::chatgpt_oauth::has_login(&id));
+        if verified && !cfg.provisioned.unwrap_or(false) {
             let conn = db.lock().map_err(|e| AppError::Internal(e.to_string()))?;
             if let Err(e) = crate::quota_refresh::mark_provisioned_public(&conn, &id) {
                 tracing::warn!(endpoint = %id, error = %e, "failed to stamp provisioned");
