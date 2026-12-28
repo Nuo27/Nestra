@@ -489,6 +489,7 @@ fn record_ping_outcome_maps_phases() {
     let e = |transient: bool, msg: &str| Err(PingFailure {
         message: msg.into(),
         transient,
+        quota_exhausted: false,
     });
     let ok = Ok::<(), PingFailure>(());
 
@@ -659,4 +660,244 @@ fn load_opencode_creds_requires_both_workspace_and_cookie() {
         load_opencode_creds("no-such-endpoint", &ws_only).is_none(),
         "workspace without a stored cookie must not authenticate"
     );
+}
+// ---- SIWC fixed-cadence scheduling (siwc_next_fire) ----
+
+const NOW: i64 = 1_000_000_000_000;
+
+#[test]
+fn siwc_fire_never_fired_is_immediate() {
+    // No manual entries, no last success → fire right now (bootstrap /
+    // post-restart window re-establishment).
+    assert_eq!(siwc_next_fire([None, None], None, NOW, 180), NOW);
+}
+
+#[test]
+fn siwc_fire_fixed_cadence_anchors_on_last_success() {
+    let fired = NOW - 3_600_000; // succeeded 1h ago
+    assert_eq!(
+        siwc_next_fire([None, None], Some(fired), NOW, 180),
+        fired + SIWC_PING_INTERVAL_MS
+    );
+}
+
+#[test]
+fn siwc_fire_future_manual_wins_over_fixed() {
+    // Manual 5h reset in 30 min beats the fixed cadence (due in 4h+).
+    let manual = NOW + 30 * 60_000;
+    let last = NOW - 2 * 3_600_000; // fixed due in ~3h5m
+    assert_eq!(
+        siwc_next_fire([Some(manual), None], Some(last), NOW, 180),
+        manual + 180_000
+    );
+}
+
+#[test]
+fn siwc_fire_fixed_wins_when_manual_is_later() {
+    // Manual weekly reset in 6 days — the fixed 5h5m cadence fires first.
+    let manual = NOW + 6 * 86_400_000;
+    let last = NOW - 4 * 3_600_000;
+    assert_eq!(
+        siwc_next_fire([None, Some(manual)], Some(last), NOW, 180),
+        last + SIWC_PING_INTERVAL_MS
+    );
+}
+
+#[test]
+fn siwc_fire_past_manual_is_dropped() {
+    // A stale manual entry (that window already reset) must not pin the
+    // schedule — fall through to the fixed cadence.
+    let stale = NOW - 60_000;
+    let last = NOW - 3_600_000;
+    assert_eq!(
+        siwc_next_fire([Some(stale), None], Some(last), NOW, 180),
+        last + SIWC_PING_INTERVAL_MS
+    );
+    // …and with no last success it still fires immediately.
+    assert_eq!(siwc_next_fire([Some(stale), None], None, NOW, 180), NOW);
+}
+
+#[test]
+fn siwc_fire_earliest_manual_wins() {
+    let five_h = NOW + 2 * 3_600_000;
+    let weekly = NOW + 5 * 3_600_000;
+    assert_eq!(
+        siwc_next_fire([Some(five_h), Some(weekly)], None, NOW, 60),
+        five_h + 60_000
+    );
+}
+
+#[test]
+fn siwc_usage_limit_hold_blocks_recompute() {
+    // A usage-limit hold in the future pins the schedule — recomputing from
+    // the stale last_success would refire while the window is still spent.
+    let hold = NOW + SIWC_PING_INTERVAL_MS;
+    let last = NOW - 10 * 3_600_000; // stale anchor: fixed cadence is long past due
+    assert_eq!(siwc_fire_at(Some(hold), [None, None], Some(last), NOW, 180), hold);
+}
+
+#[test]
+fn siwc_expired_hold_falls_through_to_the_cadence() {
+    // Once the hold elapses, recompute — the stale anchor computes a past
+    // fire_at, i.e. fire immediately.
+    let hold = NOW - 1;
+    let last = NOW - 10 * 3_600_000;
+    assert_eq!(
+        siwc_fire_at(Some(hold), [None, None], Some(last), NOW, 180),
+        last + SIWC_PING_INTERVAL_MS
+    );
+}
+
+#[test]
+fn siwc_nothing_holds_between_pings_so_a_manual_entry_applies_at_once() {
+    // Between pings only the inputs decide — an entry made any time after
+    // the cadence was last displayed beats it on the very next tick, and
+    // clearing it hands the schedule straight back.
+    let last = NOW - 3_600_000; // fixed cadence due in ~4h5m
+    let cadence = last + SIWC_PING_INTERVAL_MS;
+    let manual = NOW + 30 * 60_000;
+    assert_eq!(
+        siwc_fire_at(None, [Some(manual), None], Some(last), NOW, 180),
+        manual + 180_000
+    );
+    assert_eq!(siwc_fire_at(None, [None, None], Some(last), NOW, 180), cadence);
+}
+
+#[test]
+fn siwc_fill_in_lifecycle_returns_to_the_last_success_cadence() {
+    // Fresh enable, no anchor: bootstrap immediately.
+    let t0 = NOW;
+    let mut last = None;
+    assert_eq!(siwc_fire_at(None, [None, None], last, t0, 180), t0);
+    // Ping ok → anchor; the following ticks ride the cadence.
+    last = Some(t0);
+    assert_eq!(
+        siwc_fire_at(None, [None, None], last, t0 + 180_000, 180),
+        t0 + SIWC_PING_INTERVAL_MS
+    );
+    // An hour later the user enters "resets in 30m": it applies on the very
+    // next tick.
+    let t1 = t0 + 3_600_000;
+    let manual = t1 + 30 * 60_000;
+    let fire = siwc_fire_at(None, [Some(manual), None], last, t1 + 180_000, 180);
+    assert_eq!(fire, manual + 180_000);
+    // That ping succeeds → new anchor; the now-past entry is dropped and the
+    // NEXT fire follows the last success again.
+    last = Some(fire);
+    assert_eq!(
+        siwc_fire_at(None, [Some(manual), None], last, fire + 180_000, 180),
+        fire + SIWC_PING_INTERVAL_MS
+    );
+}
+
+#[test]
+fn siwc_usage_limit_hold_yields_only_to_an_earlier_manual_reset() {
+    // Hard-limited: the hold stands against a later entry…
+    let last = NOW - 3_600_000;
+    let hold = NOW + 2 * 3_600_000;
+    let weekly = NOW + 30 * 3_600_000;
+    assert_eq!(
+        siwc_fire_at(Some(hold), [None, Some(weekly)], Some(last), NOW, 180),
+        hold
+    );
+    // …but the user's reset time beats the estimate once it is earlier.
+    let five_h = NOW + 38 * 60_000;
+    assert_eq!(
+        siwc_fire_at(Some(hold), [Some(five_h), None], Some(last), NOW, 180),
+        five_h + 180_000
+    );
+}
+
+#[test]
+fn siwc_waiting_under_a_hold_is_not_painted_armed() {
+    // The chip reads the phase: idle is the green "armed" label, which must
+    // not show for an endpoint the router is benching.
+    assert_eq!(siwc_waiting_phase(true), KeepAlivePhase::Retrying);
+    assert_eq!(siwc_waiting_phase(false), KeepAlivePhase::Idle);
+}
+
+#[test]
+fn siwc_usage_limit_body_is_quota_exhausted() {
+    // The ChatGPT usage-limit message (429 or echoed in a 4xx body) must
+    // land in the `Long` bucket — it drives the SIWC re-anchor arm.
+    let body = r#"{"error":{"message":"ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details."}}"#;
+    assert!(matches!(classify_status(429, body), FailKind::Long));
+    assert!(matches!(classify_status(403, body), FailKind::Long));
+}
+
+#[test]
+fn only_a_spent_usage_window_benches_the_endpoint() {
+    // The plan limit (tagged or worded) re-anchors the cadence AND benches
+    // the endpoint in the router.
+    let spent = r#"{"error":{"type":"usage_limit_reached","code":"usage_limit_reached","message":"ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details."}}"#;
+    assert!(classify_response(429, spent).0.quota_exhausted);
+    assert!(classify_response(403, spent).0.quota_exhausted);
+    // A burst rate limit clears on its own: transient, no bench.
+    let burst = r#"{"error":{"message":"Rate limit reached for gpt-6.1-sol on requests per min (RPM): Limit 5, Used 5, Requested 1. Please try again in 12s.","type":"requests","code":"rate_limit_exceeded"}}"#;
+    let (f, keep) = classify_response(429, burst);
+    assert!(f.transient && !f.quota_exhausted && !keep);
+    // A 4xx that merely mentions "rate"/"limit" is not a spent window, and
+    // an empty 429 body is no proof either.
+    let stray = r#"{"error":{"message":"Unsupported value: 'rate'."}}"#;
+    assert!(!classify_response(400, stray).0.quota_exhausted);
+    assert!(!classify_response(429, "").0.quota_exhausted);
+}
+
+// ---- Ping wire resolution (resolve_ping_request / ping_body) ----
+
+fn with_abilities(ep: &EndpointRow, json: &str) -> EndpointRow {
+    let mut e = ep.clone();
+    e.model_abilities_json = Some(json.into());
+    e
+}
+
+#[test]
+fn ping_uses_responses_wire_when_model_pins_it() {
+    // SIWC: both rows on api.openai.com — the response-api pin must beat
+    // the openai-comp row preference (chat 401s a ChatGPT token).
+    let endpoint = with_abilities(
+        &ep(&[("openai-comp", "https://api.openai.com/v1"), ("response-api", "https://api.openai.com/v1")]),
+        r#"{"gpt-6.1-sol": {"api": "response-api"}}"#,
+    );
+    let cfg = StoredEndpointConfig::default();
+    let ping = resolve_ping_request(&endpoint, &cfg, "gpt-6.1-sol").expect("resolves");
+    assert!(ping.url.ends_with("/v1/responses"));
+    assert_eq!(ping.protocol, "response-api");
+    // Codex-stack requirements: input is a message list, streaming on,
+    // storage off (a bare-string input 400s "Input must be a list").
+    let body = ping_body("gpt-6.1-sol", ping.wire);
+    assert!(body.get("input").is_some_and(|i| i.is_array()));
+    assert_eq!(body.get("stream"), Some(&serde_json::json!(true)));
+    assert_eq!(body.get("store"), Some(&serde_json::json!(false)));
+}
+
+#[test]
+fn ping_unpinned_model_keeps_chat_wire() {
+    let endpoint = with_abilities(&ep(&[("openai-comp", "https://api.openai.com/v1")]), r#"{}"#);
+    let cfg = StoredEndpointConfig::default();
+    let ping = resolve_ping_request(&endpoint, &cfg, "gpt-6.1-sol").expect("resolves");
+    assert!(ping.url.ends_with("/v1/chat/completions"));
+}
+
+#[test]
+fn ping_pin_without_matching_row_falls_back_to_row_preference() {
+    // A pin naming a row the endpoint doesn't have must not resolve to
+    // nothing — fall through to the row preference (openai-comp here).
+    let endpoint = with_abilities(
+        &ep(&[("openai-comp", "https://api.openai.com/v1")]),
+        r#"{"gpt-6.1-sol": {"api": "response-api"}}"#,
+    );
+    let cfg = StoredEndpointConfig::default();
+    let ping = resolve_ping_request(&endpoint, &cfg, "gpt-6.1-sol").expect("resolves");
+    assert!(ping.url.ends_with("/v1/chat/completions"));
+}
+
+#[test]
+fn ping_status_error_is_classified_not_network() {
+    // ureq wraps HTTP error statuses in Error::Status — a 401 must land
+    // as a permanent failure (no retry), a 429 as quota-exhausted.
+    let (f, keep) = classify_response(401, r#"{"error":{"message":"invalid key"}}"#);
+    assert!(!f.transient && !f.quota_exhausted && !keep);
+    let (f, keep) = classify_response(429, r#"{"error":{"message":"ChatGPT usage limit reached"}}"#);
+    assert!(f.transient && f.quota_exhausted && !keep);
 }

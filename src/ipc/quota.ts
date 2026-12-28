@@ -85,6 +85,13 @@ export interface RefreshEndpointConfig {
    *  card shows the OAuth state instead of "no key". Carry through every
    *  full-blob write (same serde-default erasure rule as above). */
   login_based?: boolean;
+  /** User-entered absolute reset times (epoch ms) for the 5h / weekly
+   *  windows, entered as countdowns in the quota settings dialog. The
+   *  keep-alive scheduler for SIWC endpoints (no usage data from OpenAI)
+   *  fires on the earliest future entry, else a fixed 5h5m cadence.
+   *  Carry through every full-blob write (serde-default erasure rule). */
+  manual_reset_5h_ms?: number | null;
+  manual_reset_weekly_ms?: number | null;
 }
 
 export interface RefreshSettings {
@@ -154,6 +161,11 @@ export interface KeepAliveState {
   phase: KeepAlivePhase;
   last_success_at: number | null;
   next_fire_at: number | null;
+  /// Epoch ms until which the ChatGPT-login keep-alive cadence is held after
+  /// a ping hit the usage limit (the window is spent and resets on OpenAI's
+  /// clock). A hard floor that only an earlier manual reset preempts;
+  /// cleared by the next successful ping.
+  limit_hold_until: number | null;
   last_error: string | null;
   attempts: number;
   /// Epoch ms of the most recent worker heartbeat (one per tick), shared

@@ -1,10 +1,15 @@
 import { useTranslation } from "react-i18next";
-import type { EndpointInfo, QuotaItem } from "../../ipc";
+import { useState } from "react";
+import { X } from "lucide-react";
+import type { EndpointInfo, QuotaItem, RefreshEndpointConfig } from "../../ipc";
 import type { QuotaRefresh } from "../../lib/quotaRefresh";
 import { useUI } from "../../stores/ui";
+import { formatTime } from "../../lib/format";
 import {
   BUILTIN_LABEL,
   BUILTIN_OPTIONS,
+  isLoginBased,
+  parseResetCountdown,
   planToSelectValue,
 } from "../../lib/quota";
 import {
@@ -23,6 +28,8 @@ import {
   SelectValue,
 } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { Input } from "../ui/input";
+import { Button } from "./Button";
 import { FieldRow } from "./Field";
 import { SectionLabel } from "../layout/PageHeader";
 import { ErrorBanner } from "../feedback/ErrorBanner";
@@ -76,11 +83,14 @@ export function QuotaSettingsDialog({
 
   // Keep-alive ping config is a small split row: protocol left, model right.
   const protocols = endpoint.protocols.map((p) => p.protocol);
+  const loginBased = isLoginBased(cfg);
 
   const statusText = cfg.last_status;
   const isResetting = statusText === "resetting";
   const isRetrying = statusText?.startsWith("retrying");
-  const isHardError = !!statusText && statusText !== "ok" && !isResetting && !isRetrying;
+  const isUsageLimit = statusText?.startsWith("usage limit") ?? false;
+  const isHardError =
+    !!statusText && statusText !== "ok" && !isResetting && !isRetrying && !isUsageLimit;
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onOpenChange(false)}>
@@ -96,24 +106,33 @@ export function QuotaSettingsDialog({
               from a dropdown so it scales as more built-in fetchers land.
               Any built-in works for any endpoint (the fetchers use hardcoded
               URLs); the host-matched one is flagged "(recommended)". Any
-              change re-locks the gate (re-verify required). */}
+              change re-locks the gate (re-verify required). Exception: a
+              ChatGPT-login endpoint has exactly one plan. */}
           <div className="space-y-2">
             <FieldRow label={<SectionLabel inline>{t("quota.queryPlan")}</SectionLabel>}>
-              <Select value={planToSelectValue(plan)} onValueChange={setPlan}>
-                <SelectTrigger size="sm" className="w-56 font-mono">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">{t("quota.planNone")}</SelectItem>
-                  {BUILTIN_OPTIONS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                      {availableBuiltin === o.value ? t("quota.recommended") : ""}
-                    </SelectItem>
-                  ))}
-                  <SelectItem value="custom">{t("quota.planCustom")}</SelectItem>
-                </SelectContent>
-              </Select>
+              {loginBased ? (
+                /* The subscription exposes no usage, so keep-alive runs on
+                   the worker's schedule — shown, not chosen. */
+                <span className="font-mono text-xs text-fg">
+                  {BUILTIN_LABEL.openai_business}
+                </span>
+              ) : (
+                <Select value={planToSelectValue(plan)} onValueChange={setPlan}>
+                  <SelectTrigger size="sm" className="w-56 font-mono">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">{t("quota.planNone")}</SelectItem>
+                    {BUILTIN_OPTIONS.filter((o) => o.value !== "openai_business").map((o) => (
+                      <SelectItem key={o.value} value={o.value}>
+                        {o.label}
+                        {availableBuiltin === o.value ? t("quota.recommended") : ""}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="custom">{t("quota.planCustom")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
             </FieldRow>
             {plan.source === "preset" && (
               <p className="prose text-xs text-subtle leading-relaxed">
@@ -258,25 +277,32 @@ export function QuotaSettingsDialog({
               </p>
             ) : cfg.enabled ? (
               <div className="space-y-2.5">
-                <SettingsSelectRow
-                  label={t("quota.targetQuota")}
-                  value={targetQuotaName ?? "__none__"}
-                  onChange={(v) =>
-                    patch({ target_quota_name: v === "__none__" ? null : v })
-                  }
-                  disabled={targetItems.length === 0}
-                  placeholder={t("quota.noQuotaItems")}
-                  options={
-                    targetItems.length === 0
-                      ? [{ value: "__none__", label: t("quota.noQuotaItems") }]
-                      : targetItems.map((it) => ({
-                          value: it.name,
-                          label: it.resets_in
-                            ? `${it.name} · ${t("quota.resetsIn", { n: it.resets_in })}`
-                            : it.name,
-                        }))
-                  }
-                />
+                {loginBased ? (
+                  /* SIWC: no usage data to pick a target from — the user
+                     enters the reset countdowns instead, else the worker
+                     runs the fixed 5h5m cadence. */
+                  <ManualResetFields cfg={cfg} patch={patch} />
+                ) : (
+                  <SettingsSelectRow
+                    label={t("quota.targetQuota")}
+                    value={targetQuotaName ?? "__none__"}
+                    onChange={(v) =>
+                      patch({ target_quota_name: v === "__none__" ? null : v })
+                    }
+                    disabled={targetItems.length === 0}
+                    placeholder={t("quota.noQuotaItems")}
+                    options={
+                      targetItems.length === 0
+                        ? [{ value: "__none__", label: t("quota.noQuotaItems") }]
+                        : targetItems.map((it) => ({
+                            value: it.name,
+                            label: it.resets_in
+                              ? `${it.name} · ${t("quota.resetsIn", { n: it.resets_in })}`
+                              : it.name,
+                          }))
+                    }
+                  />
+                )}
                 <SettingsSelectRow
                   label={t("quota.protocol")}
                   value={cfg.protocol ?? (protocols[0] ?? "")}
@@ -315,7 +341,12 @@ export function QuotaSettingsDialog({
                     })),
                   ]}
                 />
-                {isHardError ? (
+                {isUsageLimit ? (
+                  <ErrorBanner severity="warn">
+                    <pre className="whitespace-pre-wrap break-all font-mono">{statusText}</pre>
+                    <span className="block text-xs">{t("quota.usageLimited")}</span>
+                  </ErrorBanner>
+                ) : isHardError ? (
                   <ErrorBanner severity="error">
                     <pre className="whitespace-pre-wrap break-all font-mono">{statusText}</pre>
                   </ErrorBanner>
@@ -349,5 +380,106 @@ export function QuotaSettingsDialog({
         </DialogBody>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/// User-entered reset countdowns for SIWC keep-alive scheduling (OpenAI
+/// exposes no usage windows to subscription-sharing tokens, so there is
+/// nothing to observe). Each field freezes `now + countdown` as an absolute
+/// epoch ms on save; the worker fires the reset ping at that time (+
+/// grace). With no entries the worker falls back to a fixed 5h5m cadence
+/// anchored on the last successful ping.
+function ManualResetFields({
+  cfg,
+  patch,
+}: {
+  cfg: RefreshEndpointConfig;
+  patch: (p: Partial<Pick<RefreshEndpointConfig, "manual_reset_5h_ms" | "manual_reset_weekly_ms">>) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-2">
+      <SectionLabel>{t("quota.manualResetTitle")}</SectionLabel>
+      <p className="prose text-xs text-subtle leading-relaxed">
+        {t("quota.manualResetDesc")}
+      </p>
+      <ManualResetRow
+        label={t("quota.manualReset5h")}
+        valueMs={cfg.manual_reset_5h_ms ?? null}
+        onSave={(ms) => patch({ manual_reset_5h_ms: ms })}
+        invalidMsg={t("quota.manualResetInvalid")}
+        placeholder={t("quota.manualResetPlaceholder")}
+      />
+      <ManualResetRow
+        label={t("quota.manualResetWeekly")}
+        valueMs={cfg.manual_reset_weekly_ms ?? null}
+        onSave={(ms) => patch({ manual_reset_weekly_ms: ms })}
+        invalidMsg={t("quota.manualResetInvalid")}
+        placeholder={t("quota.manualResetPlaceholder")}
+      />
+    </div>
+  );
+}
+
+/// One countdown row: an "H:MM" / "3h 12m" text input that saves
+/// `now + countdown` on Enter or blur, the frozen absolute target, and a
+/// clear button. The live countdown itself renders in the keep-alive
+/// popover via `next_fire_at` — this row only manages the entry.
+function ManualResetRow({
+  label,
+  valueMs,
+  onSave,
+  invalidMsg,
+  placeholder,
+}: {
+  label: string;
+  valueMs: number | null;
+  onSave: (ms: number | null) => void;
+  invalidMsg: string;
+  placeholder: string;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const submit = () => {
+    if (!draft.trim()) return;
+    const ms = parseResetCountdown(draft);
+    if (ms == null) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    setDraft("");
+    onSave(Date.now() + ms);
+  };
+  return (
+    <FieldRow label={<span className="text-xs text-subtle">{label}</span>}>
+      <div className="flex items-center gap-2">
+        <Input
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setInvalid(false);
+          }}
+          onBlur={submit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") submit();
+          }}
+          placeholder={placeholder}
+          size="sm"
+          error={invalid}
+          className="w-28 font-mono"
+        />
+        {valueMs != null && (
+          <>
+            <span className="text-xs text-subtle">→ {formatTime(valueMs)}</span>
+            <Button variant="ghost" size="sm" onClick={() => onSave(null)} aria-label={t("common.clear")}>
+              <X data-icon size={13} />
+            </Button>
+          </>
+        )}
+      </div>
+      {invalid && <span className="text-xs text-danger">{invalidMsg}</span>}
+    </FieldRow>
   );
 }

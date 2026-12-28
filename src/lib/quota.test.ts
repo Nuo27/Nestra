@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   composeEndpointConfig,
+  parseResetCountdown,
   planFromSelectValue,
   planToSelectValue,
   shouldCatchUpRefresh,
@@ -130,5 +131,33 @@ describe("shouldCatchUpRefresh", () => {
     expect(
       shouldCatchUpRefresh({ ...base, nextRefreshAt: 50_000, now: 3_600_000 }),
     ).toBe(true);
+  });
+});
+
+describe("parseResetCountdown", () => {
+  const MIN = 60_000;
+  it("parses clock form", () => {
+    expect(parseResetCountdown("3:12")).toBe((3 * 60 + 12) * MIN);
+  });
+  it("parses h/m combinations", () => {
+    expect(parseResetCountdown("3h 12m")).toBe((3 * 60 + 12) * MIN);
+    expect(parseResetCountdown("3h12m")).toBe((3 * 60 + 12) * MIN);
+    expect(parseResetCountdown("2H")).toBe(120 * MIN);
+    expect(parseResetCountdown("45m")).toBe(45 * MIN);
+    expect(parseResetCountdown(" 3h 12M ")).toBe((3 * 60 + 12) * MIN);
+  });
+  it("parses chatgpt.com usage-page shapes (days, bare minutes)", () => {
+    expect(parseResetCountdown("6d 14h")).toBe((6 * 24 + 14) * 60 * MIN);
+    expect(parseResetCountdown("6d14h")).toBe((6 * 24 + 14) * 60 * MIN);
+    expect(parseResetCountdown("1d")).toBe(24 * 60 * MIN);
+    expect(parseResetCountdown("38m")).toBe(38 * MIN);
+    expect(parseResetCountdown("6d 14h 30m")).toBe(((6 * 24 + 14) * 60 + 30) * MIN);
+  });
+  it("rejects garbage and zero", () => {
+    expect(parseResetCountdown("abc")).toBeNull();
+    expect(parseResetCountdown("")).toBeNull();
+    expect(parseResetCountdown("0:00")).toBeNull();
+    expect(parseResetCountdown("0m")).toBeNull();
+    expect(parseResetCountdown("3:75")).toBeNull(); // minutes must be < 60
   });
 });

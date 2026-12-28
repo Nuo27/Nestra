@@ -158,6 +158,8 @@ export function composeEndpointConfig(
     preview_windows: patch.preview_windows,
     opencode_workspace_id: patch.opencode_workspace_id,
     login_based: patch.login_based,
+    manual_reset_5h_ms: patch.manual_reset_5h_ms,
+    manual_reset_weekly_ms: patch.manual_reset_weekly_ms,
   };
 }
 
@@ -168,6 +170,28 @@ export function composeEndpointConfig(
 /// paths).
 export function isLoginBased(cfg: RefreshEndpointConfig | undefined | null): boolean {
   return cfg?.login_based === true;
+}
+
+/// Parse a user-entered reset countdown ("38m", "3:12", "6d 14h", "3h 12m")
+/// into milliseconds — the shapes chatgpt.com's usage page shows ("Resets in
+/// 38m", "Resets in 6d 14h"). Returns `null` when nothing parseable remains
+/// — callers keep the previous value and surface an error. Zero is
+/// rejected: a "resets now" countdown is already stale by the time it's
+/// saved.
+export function parseResetCountdown(input: string): number | null {
+  const s = input.trim().toLowerCase();
+  if (!s) return null;
+  const clock = s.match(/^(\d{1,3}):([0-5]?\d)$/);
+  if (clock) {
+    const ms = (Number(clock[1]) * 60 + Number(clock[2])) * 60_000;
+    return ms > 0 ? ms : null;
+  }
+  const d = s.match(/(\d+)\s*d/)?.[1];
+  const h = s.match(/(\d+)\s*h/)?.[1];
+  const m = s.match(/(\d+)\s*m(?!s)/)?.[1];
+  if (!d && !h && !m) return null;
+  const ms = ((Number(d ?? 0) * 24 + Number(h ?? 0)) * 60 + Number(m ?? 0)) * 60_000;
+  return ms > 0 ? ms : null;
 }
 
 /// Inputs to the single-refresh-authority decision. Pure so the deadline logic

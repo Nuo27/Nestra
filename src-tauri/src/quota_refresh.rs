@@ -107,6 +107,87 @@ pub struct StoredEndpointConfig {
     /// badge (no "no key" state for these endpoints).
     #[serde(default)]
     pub login_based: bool,
+    /// User-entered absolute reset times (epoch ms) for the 5h / weekly
+    /// windows, entered as countdowns in the quota settings dialog and
+    /// frozen at save time. SIWC endpoints get no usage data from OpenAI,
+    /// so these — plus the fixed cadence when absent — are the scheduling
+    /// input for keep-alive. Entries already in the past are ignored.
+    #[serde(default)]
+    pub manual_reset_5h_ms: Option<i64>,
+    #[serde(default)]
+    pub manual_reset_weekly_ms: Option<i64>,
+}
+
+/// SIWC fixed keep-alive cadence: one reset ping every 5h5m — the 5h
+/// rolling window plus 5 minutes of redundancy for server-side reset lag.
+/// The fallback when no user-entered manual reset time is available
+/// (OpenAI exposes no usage data to subscription-sharing tokens).
+pub const SIWC_PING_INTERVAL_MS: i64 = 5 * 3_600_000 + 5 * 60_000;
+
+/// Status prefix the tick's usage-limit arm writes — the settings dialog
+/// keys its "usage limited" banner on the same prefix.
+const USAGE_LIMIT_STATUS: &str = "usage limit";
+
+/// Pure: the SIWC keep-alive fire decision. A live usage-limit hold (see
+/// `KeepAliveState::limit_hold_until`) is a floor — recomputing from the
+/// stale anchor would refire while the window is still spent — that only a
+/// manual reset EARLIER than it preempts. Without one the schedule is
+/// re-derived from the inputs every tick, so a reset time the user just
+/// entered or cleared takes effect on the next tick.
+fn siwc_fire_at(
+    hold_until: Option<i64>,
+    manual: [Option<i64>; 2],
+    last_success_at: Option<i64>,
+    now_ms: i64,
+    grace_secs: u32,
+) -> i64 {
+    match hold_until {
+        Some(f) if f > now_ms => {
+            manual_fire_at(manual, now_ms, grace_secs).map_or(f, |m| m.min(f))
+        }
+        _ => siwc_next_fire(manual, last_success_at, now_ms, grace_secs),
+    }
+}
+
+/// Pure: the earliest still-future manual reset (5h / weekly) + grace.
+fn manual_fire_at(manual: [Option<i64>; 2], now_ms: i64, grace_secs: u32) -> Option<i64> {
+    manual
+        .into_iter()
+        .flatten()
+        .filter(|ms| *ms > now_ms)
+        .min()
+        .map(|ms| ms + (grace_secs as i64) * 1000)
+}
+
+/// Pure: the next SIWC keep-alive fire time (epoch ms). The earliest
+/// still-future manual reset (5h / weekly) + grace wins over the fixed
+/// cadence (`last_success + 5h5m`); a `None` last success fires
+/// immediately, re-establishing the window after a restart. Past manual
+/// entries are dropped — that window already reset, and the fixed
+/// cadence takes over from the last successful ping.
+fn siwc_next_fire(
+    manual: [Option<i64>; 2],
+    last_success_at: Option<i64>,
+    now_ms: i64,
+    grace_secs: u32,
+) -> i64 {
+    let manual_fire = manual_fire_at(manual, now_ms, grace_secs);
+    let fixed_fire = last_success_at.map_or(now_ms, |l| l + SIWC_PING_INTERVAL_MS);
+    match manual_fire {
+        // Manual schedule with no anchor yet → wait for the manual time:
+        // an immediate bootstrap ping could start a fresh window and
+        // invalidate the user's countdown.
+        Some(m) if last_success_at.is_none() => m,
+        Some(m) => m.min(fixed_fire),
+        None => fixed_fire,
+    }
+}
+
+/// Pure: the phase to publish while a SIWC ping is not yet due. Under a
+/// usage-limit hold the failed ping's phase (retrying, warning) survives —
+/// Idle would paint an endpoint the router is currently benching green.
+fn siwc_waiting_phase(in_hold: bool) -> KeepAlivePhase {
+    if in_hold { KeepAlivePhase::Retrying } else { KeepAlivePhase::Idle }
 }
 
 /// Load the OpenCode Go dashboard credentials for an endpoint: the workspace
@@ -337,34 +418,18 @@ pub fn build_ping_preview(
     endpoint: &EndpointRow,
     cfg: &StoredEndpointConfig,
 ) -> AppResult<PingPreview> {
-    let proto = select_protocol(&endpoint.protocols, cfg.protocol.as_deref())
-        .ok_or_else(|| AppError::Validation("no supported protocol".into()))?;
     let model = resolve_model(endpoint, cfg.model.as_deref())
         .ok_or_else(|| AppError::Validation("no model id (set endpoint default model)".into()))?;
-    let (url, is_anthropic) = match proto.protocol.as_str() {
-        "anthropic" => (
-            crate::protocol_url::join_protocol_path(&proto.base_url, crate::config_writer::ProviderKind::Anthropic),
-            true,
-        ),
-        "openai-comp" | "custom" => (
-            crate::protocol_url::join_protocol_path(&proto.base_url, crate::config_writer::ProviderKind::Openai),
-            false,
-        ),
-        other => return Err(AppError::Validation(format!("unsupported protocol '{other}'"))),
-    };
-    let body = serde_json::json!({
-        "model": model,
-        "max_tokens": 1,
-        "messages": [{"role": "user", "content": "ping"}]
-    });
-    let body_pretty = serde_json::to_string_pretty(&body)
+    let ping = resolve_ping_request(endpoint, cfg, &model)
+        .map_err(AppError::Validation)?;
+    let body = serde_json::to_string_pretty(&ping_body(&model, ping.wire))
         .map_err(|e| AppError::Internal(format!("serialize body: {e}")))?;
 
     let mut headers: Vec<(String, String)> = vec![
         ("content-type".into(), "application/json".into()),
         ("accept".into(), "application/json".into()),
     ];
-    if is_anthropic {
+    if ping.wire == crate::config_writer::ProviderKind::Anthropic {
         headers.push(("x-api-key".into(), REDACTED_KEY.into()));
         headers.push(("anthropic-version".into(), "2023-06-01".into()));
     } else {
@@ -373,10 +438,10 @@ pub fn build_ping_preview(
 
     Ok(PingPreview {
         method: "POST".into(),
-        url,
+        url: ping.url,
         headers,
-        body: body_pretty,
-        protocol: proto.protocol.clone(),
+        body,
+        protocol: ping.protocol,
         model,
     })
 }
@@ -421,11 +486,16 @@ fn extract_reason(body: &str) -> String {
 /// (provider quota lag, rate-limit, network blip) — the worker keeps the
 /// "retrying" status and tries again next tick. `transient = false` means
 /// a permanent rejection (bad model id, bad key) — surfaced as a hard
-/// error so the user fixes the config.
+/// error so the user fixes the config. `quota_exhausted` refines the
+/// transient case: the provider answered with quota/rate-limit language
+/// (429 or a quota-style 4xx body), i.e. the window is active but spent —
+/// the SIWC fixed-cadence branch re-anchors on this instead of refiring
+/// every tick.
 #[derive(Debug, Clone)]
 pub struct PingFailure {
     pub message: String,
     pub transient: bool,
+    pub quota_exhausted: bool,
 }
 
 /// Coarse failure kind for retry decisions. `Short` transient failures
@@ -468,6 +538,105 @@ fn classify_status(status: u16, body: &str) -> FailKind {
     FailKind::Permanent
 }
 
+/// The resolved ping request shape shared by `fire_ping` and the preview.
+struct PingRequest {
+    url: String,
+    wire: crate::config_writer::ProviderKind,
+    /// The protocol row name the URL was built from (preview display).
+    protocol: String,
+}
+
+/// Resolve the ping wire for `(endpoint, ping model)`. Mirrors the router's
+/// `wire_for_model`: the model's pinned wire (`model_abilities_json` →
+/// `api`) beats the protocol-row preference — SIWC subscription models are
+/// pinned to the Responses wire, and the openai-comp chat row 401s a
+/// ChatGPT token. Without a pin, fall back to the row preference.
+fn resolve_ping_request(
+    endpoint: &EndpointRow,
+    cfg: &StoredEndpointConfig,
+    model: &str,
+) -> Result<PingRequest, String> {
+    let pinned = crate::model_abilities::parse_overrides(endpoint.model_abilities_json.as_deref())
+        .get(model)
+        .and_then(|a| a.api.clone());
+    let pinned_name = match pinned.as_deref() {
+        Some(n @ ("response-api" | "openai-comp" | "anthropic")) => Some(n),
+        _ => None,
+    };
+    let proto = pinned_name
+        .and_then(|name| endpoint.protocols.iter().find(|p| p.protocol == name))
+        .or_else(|| select_protocol(&endpoint.protocols, cfg.protocol.as_deref()))
+        .ok_or_else(|| "no supported protocol".to_string())?;
+    let wire = match proto.protocol.as_str() {
+        "anthropic" => crate::config_writer::ProviderKind::Anthropic,
+        "response-api" => crate::config_writer::ProviderKind::Responses,
+        "openai-comp" | "custom" => crate::config_writer::ProviderKind::Openai,
+        other => return Err(format!("unsupported protocol '{other}'")),
+    };
+    let url = crate::protocol_url::join_protocol_path(&proto.base_url, wire);
+    Ok(PingRequest { url, wire, protocol: proto.protocol.clone() })
+}
+
+/// Minimal request body per wire. The Responses wire (codex stack — SIWC
+/// tokens land there) is strict: `input` must be a MESSAGE LIST (a bare
+/// string 400s "Input must be a list"), `store: false` is mandatory, and
+/// streaming is the codex-native mode — requesting it is accepted by both
+/// the codex stack and the standard Responses API, and the ping only reads
+/// the status line. Output is capped at the 16-token API floor so a
+/// reasoning model can't overspend on a ping.
+fn ping_body(model: &str, wire: crate::config_writer::ProviderKind) -> serde_json::Value {
+    match wire {
+        crate::config_writer::ProviderKind::Responses => serde_json::json!({
+            "model": model,
+            "input": [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "ping"}]
+                }
+            ],
+            "stream": true,
+            "store": false,
+            "max_output_tokens": 16,
+        }),
+        _ => serde_json::json!({
+            "model": model,
+            "max_tokens": 1,
+            "messages": [{"role": "user", "content": "ping"}]
+        }),
+    }
+}
+
+/// Classify a received error response (direct, or wrapped by ureq's
+/// `Error::Status`) into a PingFailure plus the in-loop retry verdict:
+/// `true` = keep the short retry (5xx/network-ish), `false` = stop (quota
+/// lag or permanent — neither clears in 5s).
+fn classify_response(status: u16, body_text: &str) -> (PingFailure, bool) {
+    let reason = extract_reason(body_text);
+    let kind = classify_status(status, body_text);
+    (
+        PingFailure {
+            message: format!("HTTP {status}: {reason}"),
+            transient: kind.is_transient(),
+            // Only a SPENT usage window re-anchors the cadence and benches
+            // the endpoint in the router — not every `Long`. A burst 429
+            // (`rate_limit_exceeded`) or a 4xx that merely mentions
+            // "rate"/"limit" clears on its own and retries next tick.
+            quota_exhausted: matches!(kind, FailKind::Long) && is_usage_limit_body(body_text),
+        },
+        matches!(kind, FailKind::Short),
+    )
+}
+
+/// Pure: whether an error body says the usage WINDOW is spent — the ChatGPT
+/// plan limit that resets on OpenAI's clock — as opposed to a short rate
+/// limit. The Responses API tags it `usage_limit_reached`; the message is
+/// matched too because some stacks surface only the message.
+fn is_usage_limit_body(body: &str) -> bool {
+    let low = body.to_ascii_lowercase();
+    low.contains("usage_limit_reached") || low.contains("usage limit")
+}
+
 /// Fire one minimal ping (`max_tokens: 1`) at the resolved endpoint to
 /// trigger the provider's reset-on-next-request.
 ///
@@ -480,35 +649,18 @@ fn fire_ping(
     cfg: &StoredEndpointConfig,
     key: &str,
 ) -> Result<(), PingFailure> {
-    let proto = select_protocol(&endpoint.protocols, cfg.protocol.as_deref())
-        .ok_or_else(|| PingFailure { message: "no supported protocol".into(), transient: false })?;
     let model = resolve_model(endpoint, cfg.model.as_deref())
         .ok_or_else(|| PingFailure {
             message: "no model id (set endpoint default model)".into(),
             transient: false,
+            quota_exhausted: false,
         })?;
-    let (url, is_anthropic) = match proto.protocol.as_str() {
-        "anthropic" => (
-            crate::protocol_url::join_protocol_path(&proto.base_url, crate::config_writer::ProviderKind::Anthropic),
-            true,
-        ),
-        "openai-comp" | "custom" => (
-            crate::protocol_url::join_protocol_path(&proto.base_url, crate::config_writer::ProviderKind::Openai),
-            false,
-        ),
-        other => {
-            return Err(PingFailure {
-                message: format!("unsupported protocol '{other}'"),
-                transient: false,
-            })
-        }
-    };
-    let body = serde_json::json!({
-        "model": model,
-        "max_tokens": 1,
-        "messages": [{"role": "user", "content": "ping"}]
-    })
-    .to_string();
+    let ping = resolve_ping_request(endpoint, cfg, &model).map_err(|message| PingFailure {
+        message,
+        transient: false,
+        quota_exhausted: false,
+    })?;
+    let body = ping_body(&model, ping.wire).to_string();
 
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(20))
@@ -519,15 +671,17 @@ fn fire_ping(
     let mut last = PingFailure {
         message: "no attempt made".into(),
         transient: false,
+        quota_exhausted: false,
     };
     for attempt in 0..MAX_ATTEMPTS {
-        let mut req = agent.post(&url);
-        req = if is_anthropic {
-            req.set("x-api-key", key)
-                .set("anthropic-version", "2023-06-01")
+        let mut req = agent.post(&ping.url);
+        if ping.wire == crate::config_writer::ProviderKind::Anthropic {
+            req = req
+                .set("x-api-key", key)
+                .set("anthropic-version", "2023-06-01");
         } else {
-            req.set("Authorization", &format!("Bearer {key}"))
-        };
+            req = req.set("Authorization", &format!("Bearer {key}"));
+        }
         req = req
             .set("content-type", "application/json")
             .set("accept", "application/json");
@@ -536,15 +690,23 @@ fn fire_ping(
             Ok(resp) => {
                 let status = resp.status();
                 let body_text = resp.into_string().unwrap_or_default();
-                let reason = extract_reason(&body_text);
-                let kind = classify_status(status, &body_text);
-                last = PingFailure {
-                    message: format!("HTTP {status}: {reason}"),
-                    transient: kind.is_transient(),
-                };
+                let (f, keep_retrying) = classify_response(status, &body_text);
+                last = f;
                 // Quota lag and permanent 4xx won't clear in 5s — stop and
                 // let the next worker tick (or the user) re-evaluate.
-                if !matches!(kind, FailKind::Short) {
+                if !keep_retrying {
+                    break;
+                }
+            }
+            // ureq surfaces HTTP error statuses as Err(Error::Status) —
+            // classify them like a received response, not a network
+            // failure: a 401 must not retry, and a 429 usage-limit must
+            // reach the worker's quota-exhausted arm.
+            Err(ureq::Error::Status(status, resp)) => {
+                let body_text = resp.into_string().unwrap_or_default();
+                let (f, keep_retrying) = classify_response(status, &body_text);
+                last = f;
+                if !keep_retrying {
                     break;
                 }
             }
@@ -552,6 +714,7 @@ fn fire_ping(
                 last = PingFailure {
                     message: format!("network: {e}"),
                     transient: true,
+                    quota_exhausted: false,
                 };
             }
         }
@@ -559,7 +722,11 @@ fn fire_ping(
             std::thread::sleep(RETRY_DELAY);
         }
     }
-    Err(PingFailure { message: format!("ping failed: {}", last.message), transient: last.transient })
+    Err(PingFailure {
+        message: format!("ping failed: {}", last.message),
+        transient: last.transient,
+        quota_exhausted: last.quota_exhausted,
+    })
 }
 
 /// Imperative variant of `fire_ping` used by the `[test]` TermLink in the
@@ -645,6 +812,13 @@ pub struct KeepAliveState {
     /// Epoch ms when the next reset ping is scheduled, when computable from
     /// the last quota observation (reset time + grace buffer).
     pub next_fire_at: Option<i64>,
+    /// Epoch ms until which the SIWC cadence is held because a ping hit the
+    /// usage limit (the window is spent and resets on OpenAI's clock).
+    /// Unlike `next_fire_at` — re-derived every tick — this is a hard floor
+    /// that only a manual reset EARLIER than it preempts. Cleared by the
+    /// next successful ping.
+    #[serde(default)]
+    pub limit_hold_until: Option<i64>,
     /// Message from the last failed ping.
     pub last_error: Option<String>,
     /// Consecutive failed pings since the last success.
@@ -701,6 +875,7 @@ pub fn record_ping_outcome(endpoint_id: &str, res: &Result<(), PingFailure>) {
             s.phase = KeepAlivePhase::Idle;
             s.last_success_at = Some(now_ms);
             s.next_fire_at = None;
+            s.limit_hold_until = None;
             s.last_error = None;
             s.attempts = 0;
         }),
@@ -752,14 +927,10 @@ fn tick(db: &Mutex<rusqlite::Connection>, quota: &crate::orchestration::quota_st
     let enabled_count = endpoints
         .iter()
         .filter(|e| {
-            // Login-based plans (ChatGPT Business) are fetchable without a
-            // key — count them alongside keyed endpoints.
-            let login_plan = settings
-                .endpoints
-                .get(&e.id)
-                .and_then(|c| c.query_plan.as_ref())
-                .is_some_and(crate::endpoint_quota::plan_uses_login);
-            (e.has_api_key || login_plan)
+            // Login-based endpoints (ChatGPT login) run keep-alive without
+            // a key — count them alongside keyed endpoints.
+            let login_based = settings.endpoints.get(&e.id).is_some_and(|c| c.login_based);
+            (e.has_api_key || login_based)
                 && settings.endpoints.get(&e.id).is_some_and(|c| c.enabled)
         })
         .count();
@@ -790,15 +961,92 @@ fn tick(db: &Mutex<rusqlite::Connection>, quota: &crate::orchestration::quota_st
             update_keepalive(&ep.id, |s| s.phase = KeepAlivePhase::NotConfigured);
             continue;
         }
-        // ChatGPT subscription-sharing sign-ins expose NO usage data (see
-        // `fetch_with_plan`'s OpenaiBusiness arm) — polling would be a
-        // keychain read per tick that always returns the same notice. Park
-        // it: idle, nothing armed, no network.
-        if crate::endpoint_quota::plan_uses_login(&plan) {
-            update_keepalive(&ep.id, |s| {
-                s.phase = KeepAlivePhase::Idle;
-                s.next_fire_at = None;
-            });
+        // SIWC (ChatGPT subscription-sharing) exposes NO usage data (see
+        // `fetch_with_plan`'s OpenaiBusiness arm) — there is nothing to
+        // observe, so keep-alive runs on a schedule instead: user-entered
+        // reset countdowns (5h / weekly) when present, else a FIXED 5h5m
+        // cadence anchored on the last successful ping. Polling the quota
+        // here would be a keychain read per tick that always returns the
+        // same notice, so no fetch happens on this path. The ping itself
+        // authenticates with the OAuth access token (no API key exists).
+        if cfg.login_based {
+            if !crate::chatgpt_oauth::has_login(&ep.id) {
+                update_keepalive(&ep.id, |s| {
+                    s.phase = KeepAlivePhase::Unverified;
+                    s.last_error = Some("ChatGPT login not completed".into());
+                });
+                continue;
+            }
+            // The login IS the verification on this path — no usage fetch
+            // exists to provision from, so stamp it directly to unlock the
+            // keep-alive switch.
+            if !cfg.provisioned.unwrap_or(false) {
+                mark_provisioned(db, &ep.id);
+            }
+            let state = keepalive_state(&ep.id);
+            let in_hold = state.limit_hold_until.is_some_and(|f| f > now_ms);
+            let fire_at = siwc_fire_at(
+                state.limit_hold_until,
+                [cfg.manual_reset_5h_ms, cfg.manual_reset_weekly_ms],
+                state.last_success_at,
+                now_ms,
+                cfg.reset_grace_secs,
+            );
+            if now_ms < fire_at {
+                update_keepalive(&ep.id, |s| {
+                    s.phase = siwc_waiting_phase(in_hold);
+                    s.next_fire_at = Some(fire_at);
+                });
+                continue;
+            }
+            let token = match crate::chatgpt_oauth::credential_for(&ep.id) {
+                Ok(Some(t)) if !t.is_empty() => t,
+                _ => {
+                    update_keepalive(&ep.id, |s| {
+                        s.phase = KeepAlivePhase::Error;
+                        s.last_error =
+                            Some("ChatGPT token unavailable — re-sign in on the provider page".into());
+                    });
+                    continue;
+                }
+            };
+            update_keepalive(&ep.id, |s| s.phase = KeepAlivePhase::Pinging);
+            let res = fire_ping(ep, &cfg, &token);
+            record_ping_outcome(&ep.id, &res);
+            match res {
+                Ok(()) => {
+                    info!(endpoint = %ep.id, "SIWC fixed-cadence reset ping ok");
+                    quota.clear_exhausted(&ep.id);
+                    let _ = set_status(db, &ep.id, "ok");
+                }
+                // Usage limit reached (429 / quota-language 4xx): the window
+                // is ACTIVE but exhausted, and it resets on OpenAI's clock —
+                // within ≤5h5m by construction (the window must have started
+                // after our last anchor). A rejected ping can't clear it, so
+                // re-anchor the fixed cadence on this attempt (one ping per
+                // 5h5m instead of one per tick) and mark the gateway's
+                // reactive state so the router migrates traffic away until
+                // the reset lands. A successful ping (ours or the gateway's)
+                // clears the exhaustion again.
+                Err(f) if f.quota_exhausted => {
+                    warn!(endpoint = %ep.id, error = %f.message, "SIWC ping hit usage limit; re-anchored for 5h5m");
+                    quota.mark_exhausted(&ep.id, Some(f.message.clone()));
+                    let hold = now_ms + SIWC_PING_INTERVAL_MS;
+                    update_keepalive(&ep.id, |s| {
+                        s.limit_hold_until = Some(hold);
+                        s.next_fire_at = Some(hold);
+                    });
+                    let _ = set_status(db, &ep.id, &format!("{USAGE_LIMIT_STATUS}: {}", f.message));
+                }
+                Err(f) if f.transient => {
+                    warn!(endpoint = %ep.id, error = %f.message, "SIWC reset ping transient; retrying next tick");
+                    let _ = set_status(db, &ep.id, &format!("retrying: {}", f.message));
+                }
+                Err(f) => {
+                    warn!(endpoint = %ep.id, error = %f.message, "SIWC reset ping failed permanently");
+                    let _ = set_status(db, &ep.id, &format!("error: {}", f.message));
+                }
+            }
             continue;
         }
         let key = match secrets::get(&ep.id) {

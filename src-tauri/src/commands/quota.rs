@@ -111,13 +111,28 @@ pub async fn quota_ping_now(
                 .unwrap_or_default();
             (ep, cfg)
         };
-        let key = match secrets::get(&endpoint_id) {
-            Ok(Some(k)) if !k.is_empty() => k,
-            _ => {
-                return Ok(PingNowResult {
-                    ok: false,
-                    status: "no API key configured".into(),
-                })
+        // Login-based (SIWC) endpoints have no API key — the ping
+        // authenticates with the ChatGPT OAuth access token instead.
+        let login_based = cfg.login_based;
+        let key = if login_based {
+            match crate::chatgpt_oauth::credential_for(&endpoint_id) {
+                Ok(Some(k)) if !k.is_empty() => k,
+                _ => {
+                    return Ok(PingNowResult {
+                        ok: false,
+                        status: "ChatGPT token unavailable — re-sign in on the provider page".into(),
+                    })
+                }
+            }
+        } else {
+            match secrets::get(&endpoint_id) {
+                Ok(Some(k)) if !k.is_empty() => k,
+                _ => {
+                    return Ok(PingNowResult {
+                        ok: false,
+                        status: "no API key configured".into(),
+                    })
+                }
             }
         };
         crate::quota_refresh::update_keepalive(&endpoint_id, |s| {

@@ -35,6 +35,8 @@ export const DEFAULT_CFG: RefreshEndpointConfig = {
   query_plan: null,
   provisioned: null,
   opencode_workspace_id: null,
+  manual_reset_5h_ms: null,
+  manual_reset_weekly_ms: null,
 };
 
 /**
@@ -117,6 +119,8 @@ export function useQuotaRefresh(endpoint: EndpointInfo, targetItems: QuotaItem[]
         | "query_plan"
         | "provisioned"
         | "preview_windows"
+        | "manual_reset_5h_ms"
+        | "manual_reset_weekly_ms"
       >
     >,
   ) => save({ ...cfg, ...p });

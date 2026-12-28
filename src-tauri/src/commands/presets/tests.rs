@@ -59,6 +59,14 @@ fn provider_presets_sorted_alphabetically_with_custom_last() {
         .iter()
         .all(|p| p.base_url == "https://api.openai.com/v1"));
     assert_eq!(openai.default_model.as_deref(), Some("gpt-6.1-sol"));
+    // The login seed list pins the preset default first —
+    // `build_models_json` promotes the first entry to the endpoint default.
+    assert_eq!(
+        super::super::presets::OPENAI_LOGIN_MODELS.first(),
+        Some(&"gpt-6.1-sol")
+    );
+    assert!(super::super::presets::OPENAI_LOGIN_MODELS.contains(&"gpt-6.1-sol-fast"));
+    assert!(super::super::presets::OPENAI_LOGIN_MODELS.contains(&"gpt-6.3-astra"));
     assert!(matches!(
         openai.quota_query,
         Some(crate::endpoint_quota::BuiltinKind::OpenaiBusiness)

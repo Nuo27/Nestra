@@ -25,6 +25,40 @@ pub struct ProviderPreset {
 
 // ---- Presets ----
 
+/// ChatGPT-subscription (SIWC) model list, mirroring opencode's
+/// `fallbackModels` in `plugin/provider/chatgpt.ts` — the allowlist used
+/// when no account model list is available (opencode's live `/models` sync
+/// is disabled: the account endpoint mixes in non-chat entries like
+/// `codex-auto-review`). Seeded into a login-based endpoint's model list at
+/// create time — there is no `/models` probe without an API key, so the old
+/// single-default seed left the picker with one entry. The preset's
+/// `default_model` (`gpt-6.1-sol`) must stay FIRST: `build_models_json`
+/// promotes the first entry to the endpoint default.
+pub const OPENAI_LOGIN_MODELS: &[&str] = &[
+    "gpt-6.1-sol",
+    "gpt-6.1-sol-fast",
+    "gpt-6.1-terra",
+    "gpt-6.1-terra-fast",
+    "gpt-6.3-astra",
+    "gpt-6.3-astra-fast",
+    "gpt-6.2-astra",
+    "gpt-6.2-astra-fast",
+    "gpt-6.2-sol",
+    "gpt-6.2-sol-fast",
+    "gpt-6-astra",
+    "gpt-6-astra-fast",
+    "gpt-6-luna",
+    "gpt-6-luna-fast",
+    "gpt-6-sol",
+    "gpt-6-sol-fast",
+    "gpt-5.6-luna",
+    "gpt-5.6-luna-fast",
+    "gpt-5.6-sol",
+    "gpt-5.6-sol-fast",
+    "gpt-5.6-terra",
+    "gpt-5.6-terra-fast",
+];
+
 #[tauri::command]
 pub fn provider_presets() -> Vec<ProviderPreset> {
 
