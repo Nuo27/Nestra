@@ -1377,10 +1377,52 @@ struct CaptureEvents {
     events: std::sync::Mutex<Vec<CapturedEvent>>,
 }
 
-/// Test-only layer that records every event dispatched on its thread.
-struct CaptureLayer {
-    capture: std::sync::Arc<CaptureEvents>,
+thread_local! {
+    /// The capture armed on THIS thread, if any. The layer is installed as the
+    /// process-global default (see `install_capture_subscriber`) and records
+    /// only while a test has armed a capture on its thread.
+    static ACTIVE_CAPTURE: std::cell::RefCell<Option<std::sync::Arc<CaptureEvents>>> =
+        std::cell::RefCell::new(None);
 }
+
+/// Install the capture subscriber as the GLOBAL default — exactly once.
+///
+/// A thread-local `tracing::subscriber::set_default` subscriber does not hold
+/// up under parallel tests: tracing caches each callsite's `Interest`
+/// globally, and while a scoped dispatcher is the ONLY live one, a callsite
+/// first touched on another thread (e.g. another test driving the gateway) is
+/// registered against THAT thread's dispatcher — the global fallback, which
+/// in tests is the no-op subscriber → `Interest::never` — and the event goes
+/// dark on every thread, including this one. One global dispatcher keeps the
+/// cache consistent everywhere; `ACTIVE_CAPTURE` scopes what gets recorded.
+fn install_capture_subscriber() {
+    use tracing_subscriber::prelude::*;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(CaptureLayer),
+        );
+    });
+}
+
+/// Arms `CaptureEvents` for the current thread: only events emitted on this
+/// thread while the guard is alive are recorded.
+struct CaptureGuard;
+impl CaptureGuard {
+    fn arm(capture: std::sync::Arc<CaptureEvents>) -> Self {
+        ACTIVE_CAPTURE.with(|slot| *slot.borrow_mut() = Some(capture));
+        CaptureGuard
+    }
+}
+impl Drop for CaptureGuard {
+    fn drop(&mut self) {
+        ACTIVE_CAPTURE.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+/// Test-only layer that records every event dispatched on a thread with an
+/// armed capture.
+struct CaptureLayer;
 
 impl<C> tracing_subscriber::Layer<C> for CaptureLayer
 where
@@ -1391,6 +1433,9 @@ where
         event: &tracing::Event<'_>,
         ctx: tracing_subscriber::layer::Context<'_, C>,
     ) {
+        let Some(capture) = ACTIVE_CAPTURE.with(|slot| slot.borrow().clone()) else {
+            return;
+        };
         let mut collector = FieldCollector(Vec::new());
         event.record(&mut collector);
         let spans = ctx
@@ -1403,7 +1448,7 @@ where
             .find(|(k, _)| k == "message")
             .map(|(_, v)| v.clone())
             .unwrap_or_default();
-        self.capture.events.lock().unwrap().push(CapturedEvent {
+        capture.events.lock().unwrap().push(CapturedEvent {
             message,
             fields: collector.0,
             spans,
@@ -1475,15 +1520,12 @@ async fn lifecycle_events_carry_request_correlation() {
     let state = state_for(conn);
 
     let capture = std::sync::Arc::new(CaptureEvents::default());
-    let subscriber = {
-        use tracing_subscriber::prelude::*;
-        tracing_subscriber::registry().with(CaptureLayer {
-            capture: capture.clone(),
-        })
-    };
-    // Current-thread runtime + thread-local default: the WHOLE request path
-    // (and any spawned observability task) dispatches into the capture.
-    let _guard = tracing::subscriber::set_default(subscriber);
+    // Global subscriber (once per test binary) + this thread's armed capture:
+    // the WHOLE request path — and any task it spawns on this current-thread
+    // runtime — records into the capture, without the thread-local-dispatcher
+    // interest-cache race `install_capture_subscriber` documents.
+    install_capture_subscriber();
+    let _guard = CaptureGuard::arm(capture.clone());
 
     let body = br#"{"model":"nestra","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}"#;
     let resp = super::protocol_openai::handle_bytes(
